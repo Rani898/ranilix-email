@@ -201,6 +201,7 @@ demo.getMe = async () => {
     email, isAdmin: email?.split("@")[0] === "rani", isStaff: false, accounts: { used: getAccounts().length, max: 5 }, profile: await demo.getProfile(),
     tempAllowed: true, autoReplyOn: !!(ar.enabled && ar.body && (!ar.startsAt || ar.startsAt <= now) && (!ar.endsAt || ar.endsAt > now)),
     skin: demoSkin(),
+    discord: { linked: false, name: "", wearing: false, bonus: 0, perTag: 5, graceHours: 12, oauth: false, invite: "https://discord.gg/EfgYMfQBp" },
   };
 };
 demo.getAnnouncement = async () => {
@@ -210,6 +211,8 @@ demo.getAnnouncement = async () => {
   } catch { return { enabled: false }; }
 };
 live.getMe = () => request("/api/me", { auth: true });
+live.discordConnect = () => request("/api/discord/connect", { method: "POST", auth: true });
+demo.discordConnect = async () => { throw new ApiError("off", "discord_oauth_off"); };
 live.invite = () => request("/api/invite", { auth: true });
 demo.invite = async () => ({ code: demoEmail()?.split("@")[0] || "you", count: 3, bonusMb: 300, perFriendMb: 100, friendMb: 50, maxRewards: 10 });
 live.wrapped = (year) => request(`/api/wrapped${year ? `?year=${year}` : ""}`, { auth: true });
@@ -561,7 +564,7 @@ const api = DEMO_MODE ? demo : live;
 export const {
   checkUsernameAvailable, signUp, logIn, logOut,
   listMessages, updateMessage, deleteMessage, sendMessage, downloadAttachment,
-  getMe, getAnnouncement, checkLatest, getSkin, saveSkin, aiChat, aiSend, aiClear, receipts, receiptsScan, receiptsSettings, receiptsSendSummary, receiptUpdate, events, eventCreate, eventUpdate, eventDelete, uploadSkinBackground, removeSkinBackground, uploadSkinSticker, removeSkinSticker,
+  getMe, discordConnect, getAnnouncement, checkLatest, getSkin, saveSkin, aiChat, aiSend, aiClear, receipts, receiptsScan, receiptsSettings, receiptsSendSummary, receiptUpdate, events, eventCreate, eventUpdate, eventDelete, uploadSkinBackground, removeSkinBackground, uploadSkinSticker, removeSkinSticker,
   googleStatus, googleStart, googleDisconnect, gmailList, gmailGet,
   getProfile, updateProfile, setAvatar, removeAvatar, changePassword, deleteAccount, sendReport,
   sessions, revokeSession, revokeOtherSessions, wrapped, invite,

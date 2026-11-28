@@ -38,6 +38,7 @@ import { AttachmentList } from "../components/Attachments.jsx";
 import { InviteCard, SummaryCard } from "../components/MailCards.jsx";
 import { EVENT_COLORS } from "../lib/money.js";
 import { AnnouncementBanner } from "../components/ui.jsx";
+import DiscordBonusDialog, { shouldOfferDiscord } from "../components/DiscordBonusDialog.jsx";
 import LinkifiedText from "../components/LinkifiedText.jsx";
 import { endSession, getSession, useSessionVersion } from "../lib/session.js";
 import { useErrorText, useI18n } from "../lib/i18n.jsx";
@@ -130,6 +131,8 @@ function Inbox() {
   const [profile, setProfile] = useState(null); // { displayName, signature }
   const [params, setParams] = useSearchParams();
   const [banner, setBanner] = useState(null);
+  const [discord, setDiscord] = useState(null); // "+5 addresses for the Discord tag" status
+  const [discordOpen, setDiscordOpen] = useState(false);
   const seenIds = useRef(null);
   const tRef = useRef(t);
   tRef.current = t;
@@ -211,7 +214,12 @@ function Inbox() {
   // Admin link (only shown to admins; the server still checks every admin request) + site banner.
   useEffect(() => {
     if (!email) return;
-    getMe().then((me) => { if (me.skin) applySkin(me.skin); setIsAdmin(!!me.isAdmin); setIsStaff(!!me.isStaff); setAutoReplyOn(!!me.autoReplyOn); setTempAllowed(!!me.tempAllowed); if (me.accounts) setUsage(me.accounts); if (me.profile) setProfile(me.profile); }).catch(() => {});
+    getMe().then((me) => { if (me.skin) applySkin(me.skin); setIsAdmin(!!me.isAdmin); setIsStaff(!!me.isStaff); setAutoReplyOn(!!me.autoReplyOn); setTempAllowed(!!me.tempAllowed); if (me.accounts) setUsage(me.accounts); if (me.profile) setProfile(me.profile);
+      if (me.discord) {
+        setDiscord(me.discord);
+        if (!me.isAdmin && shouldOfferDiscord(me.discord)) setTimeout(() => setDiscordOpen(true), 1500);
+      }
+    }).catch(() => {});
     syncPush();
     getAnnouncement().then((a) => {
       let dismissed = "";
@@ -219,6 +227,17 @@ function Inbox() {
       if (a.enabled && a.text && a.text !== dismissed) setBanner(a);
     }).catch(() => {});
   }, [email]);
+
+  // Back from "Connect Discord": say how it went and show the next step.
+  useEffect(() => {
+    const result = params.get("discord");
+    if (!result) return;
+    setToast(t(result === "linked" ? "discordBonus.linkedToast" : result === "cancelled" ? "discordBonus.cancelledToast" : "discordBonus.errorToast"));
+    if (result === "linked") setDiscordOpen(true);
+    const next = new URLSearchParams(params);
+    next.delete("discord");
+    setParams(next, { replace: true });
+  }, [params, setParams, t]);
 
   // Coming from another page with ?open=<message id> (e.g. a receipt): open that message.
   useEffect(() => {
@@ -373,7 +392,7 @@ function Inbox() {
           )}
           <Preferences compact className="hidden sm:flex" />
           <span dir="ltr" className="hidden max-w-[14rem] truncate text-sm font-medium text-slate-600 xl:block">{email}</span>
-          <AccountMenu email={email} onLogout={logout} usage={isAdmin ? null : usage} displayName={profile?.displayName} tempAllowed={tempAllowed} />
+          <AccountMenu email={email} onLogout={logout} usage={isAdmin ? null : usage} displayName={profile?.displayName} tempAllowed={tempAllowed} onDiscord={() => setDiscordOpen(true)} />
         </div>
       </header>
 
@@ -387,6 +406,7 @@ function Inbox() {
           }} className="rounded-lg bg-amber-200/70 px-2.5 py-1 font-semibold hover:bg-amber-200">{t("inbox.autoReplyTurnOff")}</button>
         </div>
       )}
+      {discordOpen && <DiscordBonusDialog status={discord} email={email} onClose={() => setDiscordOpen(false)} />}
       {banner && <AnnouncementBanner text={banner.text} level={banner.level} onDismiss={dismissBanner} dismissLabel={t("inbox.dismiss")} />}
 
       <div className="flex min-h-0 flex-1">

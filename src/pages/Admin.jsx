@@ -1171,6 +1171,30 @@ function deviceName(ua = "") {
   return [browser, os].filter(Boolean).join(" · ") || ua.slice(0, 40);
 }
 
+/** Screenshots on a report: loaded when the card shows, click to see full size. */
+function ReportImages({ id, n }) {
+  const { t } = useI18n();
+  const [list, setList] = useState(null);
+  const [big, setBig] = useState(null);
+  useEffect(() => { adminApi.reportImages(id).then((r) => setList(r.images || [])).catch(() => setList([])); }, [id]);
+  return (
+    <div className="mt-3 flex flex-wrap gap-2">
+      {!list ? Array.from({ length: n }, (_, i) => <span key={i} className="h-20 w-28 animate-pulse rounded-xl bg-slate-100" />)
+        : list.map((src, i) => (
+          <button key={i} type="button" onClick={() => setBig(src)} className="overflow-hidden rounded-xl border border-slate-200 hover:ring-4 hover:ring-brand-100">
+            <img src={src} alt={t("report.imageAlt", { n: i + 1 })} className="h-20 w-28 object-cover" />
+          </button>
+        ))}
+      {big && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-4" onClick={() => setBig(null)} role="dialog" aria-modal="true">
+          <img src={big} alt="" className="max-h-[90dvh] max-w-[95vw] rounded-xl shadow-2xl" />
+          <button type="button" onClick={() => setBig(null)} aria-label={t("discordBonus.close")} className="absolute end-4 top-4 grid h-10 w-10 place-items-center rounded-full bg-white/90 text-slate-900"><X className="h-5 w-5" /></button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ReportsTab({ toast, onCount }) {
   const { t } = useI18n();
   const f = useFormatters();
@@ -1225,6 +1249,7 @@ function ReportsTab({ toast, onCount }) {
                 <span className="text-sm text-slate-500">· {f.relative(r.createdAt)}</span>
               </div>
               <p dir="auto" className="mt-3 whitespace-pre-wrap break-words leading-relaxed text-slate-800 [unicode-bidi:plaintext]">{r.message}</p>
+              {r.images > 0 && <ReportImages id={r.id} n={r.images} />}
               <p className="mt-2 text-xs text-slate-400"><bdi dir="ltr">{r.page || "/"}</bdi>{r.userAgent && <> · <bdi dir="ltr">{deviceName(r.userAgent)}</bdi></>}</p>
               <div className="mt-4 flex flex-wrap gap-2">
                 {r.status === "open"

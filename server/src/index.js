@@ -19,7 +19,7 @@ import { inviteInfo, promoFooter, promoFooterOn, recordReferral, setPromoFooter 
 import { monthlySummaries, noteReceipt, receiptsRoute } from "./money.js";
 import { calendarRoute } from "./calendar.js";
 import { siteOwner, sitesCleanup, sitesRoute } from "./sites.js";
-import { createLogger, discordAdminStatus, discordInteraction, discordNotify, discordRegister, discordAccountsFor, tagBonusFor } from "./discord.js";
+import { createLogger, discordAdminStatus, discordInteraction, discordNotify, discordRegister, discordAccountsFor, tagBonusFor, discordStatus, discordOAuthStart, discordOAuthCallback, discordTagRefresh } from "./discord.js";
 
 /* ------------------------------------------------------------------ */
 /* Config & helpers                                                    */
@@ -610,10 +610,20 @@ async function adminRoute(req, env, admin, path, url, log) {
     const { results } = await (status === "all" ? stmt : stmt.bind(status === "resolved" ? "resolved" : "open")).all();
     const counts = await env.DB.prepare("SELECT status, COUNT(*) AS n FROM reports GROUP BY status").all();
     const by = Object.fromEntries(counts.results.map((r) => [r.status, r.n]));
+    const pics = new Map();
+    if (results.length) {
+      const marks = results.map(() => "?").join(",");
+      for (const r of (await env.DB.prepare(`SELECT report_id, COUNT(*) AS n FROM report_images WHERE report_id IN (${marks}) GROUP BY report_id`).bind(...results.map((r) => r.id)).all()).results) pics.set(r.report_id, r.n);
+    }
     return json({
       open: by.open || 0, resolved: by.resolved || 0,
-      reports: results.map((r) => ({ id: String(r.id), email: r.email, category: r.category, message: r.message, page: r.page, userAgent: r.user_agent, createdAt: r.created_at, status: r.status })),
+      reports: results.map((r) => ({ id: String(r.id), email: r.email, category: r.category, message: r.message, page: r.page, userAgent: r.user_agent, createdAt: r.created_at, status: r.status, images: pics.get(r.id) || 0 })),
     });
+  }
+  const repImg = path.match(/^\/api\/admin\/reports\/(\d+)\/images$/);
+  if (repImg && req.method === "GET") {
+    const { results } = await env.DB.prepare("SELECT data FROM report_images WHERE report_id = ? ORDER BY id").bind(Number(repImg[1])).all();
+    return json({ images: results.map((r) => r.data) });
   }
   const repMatch = path.match(/^\/api\/admin\/reports\/(\d+)$/);
   if (repMatch && req.method === "PUT") {
@@ -624,6 +634,7 @@ async function adminRoute(req, env, admin, path, url, log) {
   }
   if (repMatch && req.method === "DELETE") {
     await env.DB.prepare("DELETE FROM reports WHERE id = ?").bind(Number(repMatch[1])).run();
+    await env.DB.prepare("DELETE FROM report_images WHERE report_id = ?").bind(Number(repMatch[1])).run();
     log("admin", "🗑️ דיווח נמחק", { "מנהל": admin.email, "דיווח": `#${repMatch[1]}` });
     return json({ ok: true });
   }
@@ -847,6 +858,9 @@ async function route(req, env, log) {
     return discordInteraction(req, env, { json, validateUsername, RESERVED, insertMessage, notifyUser, rateLimit, log, ctx: log.ctx });
   }
 
+  // Discord sends the browser back here after "Connect Discord" (no Ranilix token on this request).
+  if (path === "/api/discord/callback" && req.method === "GET") return discordOAuthCallback(env, url, { log });
+
   if (path === "/api/push/key" && req.method === "GET") return json({ publicKey: await vapidPublicKey(env) });
 
   // Google redirects the browser here after "Connect Google" (no Ranilix token on this request).
@@ -876,9 +890,11 @@ async function route(req, env, log) {
   if (path.startsWith("/api/google/")) return googleRoute(req, env, path, url, user, { HttpError, json, htmlToText, randomHex, log });
 
   if (path === "/api/me" && req.method === "GET") {
-    const accounts = await groupInfo(env, await ownerOf(env, user.id));
+    const owner = await ownerOf(env, user.id);
+    const accounts = await groupInfo(env, owner);
     const admin = isAdmin(env, user.username);
     return json({
+      discord: await discordStatus(env, owner, accounts.tagBonus).catch(() => null),
       email: user.email, isAdmin: admin, isStaff: !admin && (await isStaff(env, user.id)), accounts, profile: await getProfile(env, user.id),
       tempAllowed: await tempAllowed(env, user, admin), autoReplyOn: autoReplyActive(await getAutoReply(env, user.id)),
       skin: await getSkin(env, user.id),
@@ -967,6 +983,12 @@ async function route(req, env, log) {
 
   /* ---- Account settings ---- */
   if (path === "/api/profile" && req.method === "GET") return json({ ...(await getProfile(env, user.id)), promoFooter: await promoFooterOn(env, user.id) });
+  if (path === "/api/discord/connect" && req.method === "POST") {
+    const link = await discordOAuthStart(env, user.id, url, randomHex);
+    if (!link) throw new HttpError(503, "Connecting from the site isn't set up yet.", "discord_oauth_off");
+    return json({ url: link });
+  }
+
   if (path === "/api/invite" && req.method === "GET") return json(await inviteInfo(env, user));
   if (path === "/api/profile" && req.method === "PUT") {
     const { displayName, signature, promoFooter: footerOn } = await readJson(req);
@@ -1036,14 +1058,23 @@ async function route(req, env, log) {
 
   /* ---- Report a problem ---- */
   if (path === "/api/reports" && req.method === "POST") {
-    const { category, message, page } = await readJson(req);
+    const { category, message, page, images } = await readJson(req);
     const text = String(message || "").trim();
     if (text.length < 5) throw new HttpError(400, "Tell us a bit more (at least a few words).", "report_short");
+    // Up to 3 screenshots; the site shrinks them before sending.
+    const pics = (Array.isArray(images) ? images : []).slice(0, 3);
+    for (const p of pics) {
+      if (typeof p !== "string" || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(p)) throw new HttpError(400, "That file isn't a picture.", "report_image_bad");
+      if (p.length > 1_000_000) throw new HttpError(400, "That picture is too big.", "report_image_big");
+    }
     await rateLimit(env, `report:${user.id}`, 5, 3600 * 1000);
-    await env.DB.prepare("INSERT INTO reports (user_id, email, category, message, page, user_agent, created_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'open')")
+    const now = Date.now();
+    const ins = await env.DB.prepare("INSERT INTO reports (user_id, email, category, message, page, user_agent, created_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'open')")
       .bind(user.id, user.email, REPORT_CATEGORIES.has(category) ? category : "other", text.slice(0, 3000), String(page || "").slice(0, 200),
-        (req.headers.get("User-Agent") || "").slice(0, 300), Date.now()).run();
-    log("reports", "🚩 דיווח חדש מהאתר", { "מאת": user.email, "סוג": REPORT_CATEGORIES.has(category) ? category : "other", "עמוד": String(page || "") }, text.slice(0, 1500));
+        (req.headers.get("User-Agent") || "").slice(0, 300), now).run();
+    const reportId = ins.meta.last_row_id;
+    for (const p of pics) await env.DB.prepare("INSERT INTO report_images (report_id, data, created_at) VALUES (?, ?, ?)").bind(reportId, p, now).run();
+    log("reports", "🚩 דיווח חדש מהאתר", { "מאת": user.email, "סוג": REPORT_CATEGORIES.has(category) ? category : "other", "עמוד": String(page || ""), ...(pics.length ? { "תמונות": pics.length } : {}) }, text.slice(0, 1500));
     return json({ ok: true }, 201);
   }
 
@@ -1360,5 +1391,6 @@ export default {
     await driveCleanup(env);
     await env.DB.prepare("DELETE FROM message_cards WHERE message_id NOT IN (SELECT id FROM messages)").run();
     await monthlySummaries(env, { insertMessage, notifyUser });
+    await discordTagRefresh(env).catch(() => {});
   },
 };

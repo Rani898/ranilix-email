@@ -208,3 +208,15 @@ binding = "AI"
 4. לפרסם את השרת: `npx.cmd wrangler deploy`
 
 האתר בודק מול דיסקורד לכל היותר פעם בחצי שעה לכל אדם. אם מישהו מוריד את התג, הבונוס יורד (כתובות שכבר נוצרו לא נמחקות, רק אי אפשר ליצור חדשות).
+
+## כפתור "חיבור עם דיסקורד" באתר (לא חובה)
+
+בלי זה, החלון באתר מסביר למשתמשים להתחבר עם `/verify` בשרת. עם זה, הם לוחצים על כפתור אחד, מאשרים בדיסקורד, ומצורפים לשרת אוטומטית.
+
+1. ב-Discord Developer Portal: האפליקציה של הבוט ← **OAuth2** ← **Redirects** ← **Add Redirect** ומדביקים:
+   `https://api.ranilix.com/api/discord/callback` ← **Save Changes**.
+2. באותו עמוד: **Client Secret** ← **Reset Secret** ← מעתיקים.
+3. ב-PowerShell בתיקייה `server`:
+   `npx.cmd wrangler secret put DISCORD_CLIENT_SECRET` ← מדביקים ← Enter.
+
+מי שמוריד את התג, הבונוס יורד אחרי 12 שעות.

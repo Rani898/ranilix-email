@@ -13,7 +13,7 @@ import { LogoutDoor, useLogoutAnimation } from "./LogoutDoor.jsx";
 import { useI18n } from "../lib/i18n.jsx";
 
 /** Avatar button in the inbox top bar: shows saved accounts, switch between them, add one, sign out. */
-export default function AccountMenu({ email, onLogout, usage, displayName, tempAllowed }) {
+export default function AccountMenu({ email, onLogout, usage, displayName, tempAllowed, onDiscord }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState(null); // "report" | "install"
@@ -65,7 +65,7 @@ export default function AccountMenu({ email, onLogout, usage, displayName, tempA
               {usage && <p className="mt-0.5 text-xs text-slate-500">{t("accounts.usage", { used: usage.used, max: usage.max })}</p>}
               {usage && (usage.tagBonus > 0
                 ? <p className="mt-0.5 text-xs font-semibold text-[#5865F2]">{t("accounts.tagBonus", { n: usage.tagBonus })}</p>
-                : <a href="https://discord.gg/EfgYMfQBp" target="_blank" rel="noopener noreferrer" className="mt-0.5 block text-xs font-semibold text-[#5865F2] hover:underline">{t("accounts.tagHint", { n: 5 })}</a>)}
+                : <button type="button" onClick={() => { setOpen(false); onDiscord?.(); }} className="mt-0.5 block text-start text-xs font-semibold text-[#5865F2] hover:underline">{t("accounts.tagHint", { n: 5 })}</button>)}
             </div>
             <Check className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
           </div>

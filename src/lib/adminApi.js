@@ -26,6 +26,7 @@ const live = {
   reports: (status = "open") => request(`/api/admin/reports?status=${status}`, { auth: true }),
   setReportStatus: (id, status) => request(`/api/admin/reports/${id}`, { method: "PUT", body: { status }, auth: true }),
   deleteReport: (id) => request(`/api/admin/reports/${id}`, { method: "DELETE", auth: true }),
+  reportImages: (id) => request(`/api/admin/reports/${id}/images`, { auth: true }),
   support: (status = "open") => request(`/api/admin/support?status=${status}`, { auth: true }),
   supportThread: (id) => request(`/api/admin/support/${id}`, { auth: true }),
   supportReply: (id, message) => request(`/api/admin/support/${id}/messages`, { method: "POST", body: { message }, auth: true }),
@@ -170,6 +171,7 @@ const demo = {
   supportDelete: (id) => supportDemo.adminDelete(id),
   supportOnline: (online) => supportDemo.adminSetOnline(online),
   supportAi: async (ai) => ({ ai, aiReady: false }),
+  async reportImages() { return { images: [] }; },
   async deleteReport(id) { const s = load(); s.reports = demoReports().filter((r) => r.id !== id); save(s); },
   async sendBroadcast(subject, body, test) {
     await delay(500);

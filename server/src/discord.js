@@ -81,6 +81,9 @@ async function rememberName(env, user) {
 
 export const TAG_BONUS = 5;
 const TAG_FRESH = 30 * 60 * 1000; // re-ask Discord at most every 30 minutes per person
+export const TAG_GRACE_HOURS = 12; // taking the tag off removes the bonus only after this long
+const TAG_GRACE = TAG_GRACE_HOURS * 3600 * 1000;
+export const DISCORD_INVITE = "https://discord.gg/EfgYMfQBp";
 
 async function tagGuild(env) {
   if (env.DISCORD_GUILD_ID) return String(env.DISCORD_GUILD_ID);
@@ -93,9 +96,12 @@ const wears = (user, guild) => !!(guild && user?.primary_guild?.identity_enabled
 async function noteTag(env, user, guild) {
   if (!user?.id || !("primary_guild" in user)) return null;
   const on = wears(user, guild);
+  const now = Date.now();
   try {
     await env.DB.prepare("INSERT INTO discord_tags (discord_id, wearing, checked_at) VALUES (?, ?, ?) ON CONFLICT(discord_id) DO UPDATE SET wearing = excluded.wearing, checked_at = excluded.checked_at")
-      .bind(String(user.id), on ? 1 : 0, Date.now()).run();
+      .bind(String(user.id), on ? 1 : 0, now).run();
+    if (on) await env.DB.prepare("INSERT INTO discord_tag_seen (discord_id, seen_at) VALUES (?, ?) ON CONFLICT(discord_id) DO UPDATE SET seen_at = excluded.seen_at")
+      .bind(String(user.id), now).run();
   } catch { /* not important */ }
   return on;
 }
@@ -112,24 +118,25 @@ export async function tagBonusFor(env, ownerIds, refresh = 0) {
   const marks = ownerIds.map(() => "?").join(",");
   let rows;
   try {
-    ({ results: rows } = await env.DB.prepare(`SELECT COALESCE(ao.owner_id, u.id) AS o, l.discord_id, t.wearing, t.checked_at FROM users u
+    ({ results: rows } = await env.DB.prepare(`SELECT COALESCE(ao.owner_id, u.id) AS o, l.discord_id, t.checked_at, s.seen_at FROM users u
       LEFT JOIN account_owners ao ON ao.user_id = u.id
       JOIN discord_links l ON l.user_id = u.id AND l.verified_at IS NOT NULL
       LEFT JOIN discord_tags t ON t.discord_id = l.discord_id
+      LEFT JOIN discord_tag_seen s ON s.discord_id = l.discord_id
       WHERE COALESCE(ao.owner_id, u.id) IN (${marks})`).bind(...ownerIds).all());
   } catch { return out; }
   let asked = 0;
   for (const r of rows) {
-    let on = !!r.wearing;
+    let seen = r.seen_at || 0;
     if (env.DISCORD_BOT_TOKEN && asked < refresh && (!r.checked_at || Date.now() - r.checked_at > TAG_FRESH)) {
       asked++;
       try {
         const u = await rest(env, "GET", `/users/${r.discord_id}`);
         await rememberName(env, u);
-        on = !!(await noteTag(env, { primary_guild: null, ...u }, guild));
+        if (await noteTag(env, { primary_guild: null, ...u }, guild)) seen = Date.now();
       } catch { /* keep what we knew */ }
     }
-    if (on) out.set(r.o, TAG_BONUS);
+    if (seen && Date.now() - seen < TAG_GRACE) out.set(r.o, TAG_BONUS);
   }
   return out;
 }
@@ -636,4 +643,90 @@ export async function discordRegister(env) {
   if (!env.DISCORD_APP_ID) throw new Error("no_app_id");
   const res = await rest(env, "PUT", `/applications/${env.DISCORD_APP_ID}/commands`, COMMANDS);
   return Array.isArray(res) ? res.length : 0;
+}
+
+
+/* ---- Link from the website: "Connect Discord" (OAuth2) + daily tag refresh ---- */
+
+const OAUTH_TTL = 10 * 60 * 1000;
+export const discordOAuthReady = (env) => !!(env.DISCORD_APP_ID && env.DISCORD_CLIENT_SECRET);
+const redirectUri = (url) => `${url.origin}/api/discord/callback`;
+
+/** Where the person stands for the "+5 addresses" offer (shown in the inbox). */
+export async function discordStatus(env, ownerId, bonus) {
+  let row = null;
+  try {
+    row = await env.DB.prepare(`SELECT l.discord_id, n.username, n.global_name, t.wearing FROM users u
+      LEFT JOIN account_owners ao ON ao.user_id = u.id
+      JOIN discord_links l ON l.user_id = u.id AND l.verified_at IS NOT NULL
+      LEFT JOIN discord_names n ON n.discord_id = l.discord_id
+      LEFT JOIN discord_tags t ON t.discord_id = l.discord_id
+      WHERE COALESCE(ao.owner_id, u.id) = ? ORDER BY t.wearing DESC, l.verified_at DESC LIMIT 1`).bind(ownerId).first();
+  } catch { /* tables missing: not linked */ }
+  return {
+    linked: !!row, name: row ? (row.global_name || row.username || "") : "", wearing: !!row?.wearing,
+    bonus: bonus || 0, perTag: TAG_BONUS, graceHours: TAG_GRACE_HOURS, oauth: discordOAuthReady(env), invite: DISCORD_INVITE,
+  };
+}
+
+/** Start "Connect Discord": a one-time state tied to this user, and Discord's authorize URL. */
+export async function discordOAuthStart(env, userId, url, randomHex) {
+  if (!discordOAuthReady(env)) return null;
+  const state = randomHex(16);
+  await env.DB.prepare("DELETE FROM oauth_states WHERE created_at < ?").bind(Date.now() - OAUTH_TTL).run();
+  await env.DB.prepare("INSERT INTO oauth_states (state, user_id, return_to, created_at) VALUES (?, ?, ?, ?)")
+    .bind(state, userId, "discord", Date.now()).run();
+  const q = new URLSearchParams({ client_id: env.DISCORD_APP_ID, response_type: "code", redirect_uri: redirectUri(url), scope: "identify guilds.join", state, prompt: "none" });
+  return `https://discord.com/oauth2/authorize?${q}`;
+}
+
+/** Discord sends the browser back here. Link the account, add them to the server, then go back to the inbox. */
+export async function discordOAuthCallback(env, url, h) {
+  const back = (result) => new Response(null, { status: 302, headers: { Location: `${SITE}inbox?discord=${result}` } });
+  const state = url.searchParams.get("state") || "";
+  const code = url.searchParams.get("code") || "";
+  const row = state && await env.DB.prepare("SELECT * FROM oauth_states WHERE state = ? AND return_to = 'discord'").bind(state).first();
+  if (row) await env.DB.prepare("DELETE FROM oauth_states WHERE state = ?").bind(state).run();
+  if (!row || Date.now() - row.created_at > OAUTH_TTL) return back("expired");
+  if (!code) return back("cancelled");
+  try {
+    const tok = await fetch(`${API}/oauth2/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Authorization: `Basic ${btoa(`${env.DISCORD_APP_ID}:${env.DISCORD_CLIENT_SECRET}`)}` },
+      body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirectUri(url) }),
+    });
+    if (!tok.ok) throw new Error(`token_${tok.status}`);
+    const { access_token: accessToken } = await tok.json();
+    const me = await fetch(`${API}/users/@me`, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!me.ok) throw new Error(`me_${me.status}`);
+    const user = await me.json();
+    await env.DB.prepare("INSERT OR REPLACE INTO discord_links (discord_id, user_id, code_hash, code_expires, attempts, verified_at) VALUES (?, ?, NULL, 0, 0, ?)")
+      .bind(String(user.id), row.user_id, Date.now()).run();
+    await rememberName(env, user);
+    const guild = await tagGuild(env);
+    await noteTag(env, { primary_guild: null, ...user }, guild);
+    // Put them in the Ranilix server (needs the bot in the server) and give the "Ranilix user" role.
+    if (guild && env.DISCORD_BOT_TOKEN) {
+      const s = await discordSettings(env);
+      try { await rest(env, "PUT", `/guilds/${guild}/members/${user.id}`, { access_token: accessToken, ...(s.role ? { roles: [s.role] } : {}) }); } catch { /* already in, or no permission */ }
+      if (s.role) { try { await rest(env, "PUT", `/guilds/${guild}/members/${user.id}/roles/${s.role}`); } catch { /* ignore */ } }
+    }
+    const u = await env.DB.prepare("SELECT username FROM users WHERE id = ?").bind(row.user_id).first();
+    h.log?.("verify", "🔗 חיבור דיסקורד מהאתר", { "משתמש": `<@${user.id}>`, "כתובת": `${u?.username || "?"}@${env.MAIL_DOMAIN}` });
+    return back("linked");
+  } catch {
+    return back("error");
+  }
+}
+
+/** Daily: re-check the tag of people we haven't checked for a while, so the 12-hour grace runs out even if they don't visit. */
+export async function discordTagRefresh(env, limit = 40) {
+  if (!env.DISCORD_BOT_TOKEN) return;
+  const guild = await tagGuild(env);
+  if (!guild) return;
+  const { results } = await env.DB.prepare(`SELECT DISTINCT l.discord_id FROM discord_links l LEFT JOIN discord_tags t ON t.discord_id = l.discord_id
+    WHERE l.verified_at IS NOT NULL AND (t.checked_at IS NULL OR t.checked_at < ?) LIMIT ?`).bind(Date.now() - 6 * 3600 * 1000, limit).all();
+  for (const r of results) {
+    try { const u = await rest(env, "GET", `/users/${r.discord_id}`); await rememberName(env, u); await noteTag(env, { primary_guild: null, ...u }, guild); } catch { /* next time */ }
+  }
 }

@@ -152,6 +152,14 @@ CREATE TABLE IF NOT EXISTS reports (
   status     TEXT NOT NULL DEFAULT 'open'
 );
 CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status, created_at);
+-- Screenshots attached to a report (up to 3, stored as small JPEG/PNG data URLs).
+CREATE TABLE IF NOT EXISTS report_images (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  report_id  INTEGER NOT NULL,
+  data       TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_report_images ON report_images(report_id);
 -- Devices that turned on push notifications (one row per device + account).
 CREATE TABLE IF NOT EXISTS push_subs (
   endpoint   TEXT NOT NULL,
@@ -515,6 +523,11 @@ CREATE TABLE IF NOT EXISTS promo_footer_off (
 );
 
 -- Discord server tag: people who wear the Ranilix tag on their Discord profile get extra addresses.
+-- Last time we saw the person wearing the tag. The bonus stays for 12 hours after they take it off.
+CREATE TABLE IF NOT EXISTS discord_tag_seen (
+  discord_id TEXT PRIMARY KEY,
+  seen_at    INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS discord_tags (
   discord_id TEXT PRIMARY KEY,
   wearing    INTEGER NOT NULL DEFAULT 0,
