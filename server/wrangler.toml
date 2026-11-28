@@ -24,13 +24,13 @@ ALLOWED_ORIGINS = "https://rani898.github.io,https://ranilix.com,https://www.ran
 binding = "DB"
 database_name = "ranilix-email"
 # Replace with the id printed by: npx wrangler d1 create ranilix-email
-database_id = "REPLACE_WITH_YOUR_DATABASE_ID"
+database_id = "8ec425e0-6275-4fb4-932e-50c1b5c46512"
 
 # File storage for attachments (free, no card needed)
 [[kv_namespaces]]
 binding = "FILES"
 # Replace with the id printed by: npx wrangler kv namespace create FILES
-id = "REPLACE_WITH_YOUR_KV_ID"
+id = "8851017c67eb4487be583728fbabff75"
 
 # Drive files (Cloudflare R2: 10 GB free). Without this block the drive uses the KV namespace above.
 [[r2_buckets]]
