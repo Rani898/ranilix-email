@@ -63,6 +63,9 @@ export default function AccountMenu({ email, onLogout, usage, displayName, tempA
               {displayName && <p dir="auto" className="truncate text-sm font-bold text-slate-900">{displayName}</p>}
               <p dir="ltr" className={`truncate text-sm rtl:text-right ${displayName ? "text-slate-600" : "font-semibold text-slate-900"}`}>{email}</p>
               {usage && <p className="mt-0.5 text-xs text-slate-500">{t("accounts.usage", { used: usage.used, max: usage.max })}</p>}
+              {usage && (usage.tagBonus > 0
+                ? <p className="mt-0.5 text-xs font-semibold text-[#5865F2]">{t("accounts.tagBonus", { n: usage.tagBonus })}</p>
+                : <a href="https://discord.gg/EfgYMfQBp" target="_blank" rel="noopener noreferrer" className="mt-0.5 block text-xs font-semibold text-[#5865F2] hover:underline">{t("accounts.tagHint", { n: 5 })}</a>)}
             </div>
             <Check className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
           </div>

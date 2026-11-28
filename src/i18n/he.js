@@ -768,6 +768,8 @@ export default {
     addSubtitle: "התחברו עם כתובת Ranilix נוספת. אפשר לעבור בין החשבונות מתיבת הדואר.",
     back: "חזרה לתיבת הדואר",
     usage: "{used} מתוך {max} כתובות",
+    tagBonus: "כולל +{n} על התג של Ranilix בדיסקורד 💜",
+    tagHint: "שימו את התג של Ranilix בדיסקורד וקבלו עוד {n} כתובות",
     create: "יצירת כתובת חדשה",
   },
   login: {
@@ -915,7 +917,7 @@ export default {
     avatar_big: "התמונה גדולה מדי. נסו תמונה קטנה יותר.",
     wrong_password: "הסיסמה לא נכונה.",
     report_short: "ספרו לנו קצת יותר (לפחות כמה מילים).",
-    account_limit: "הגעתם למגבלה של {max} כתובות. אם צריך עוד, פנו למנהל האתר.",
+    account_limit: "הגעתם למגבלה של {max} כתובות. רוצים עוד 5? שימו את התג של Ranilix בפרופיל הדיסקורד שלכם (אחרי חיבור עם /verify). אפשר גם לפנות למנהל האתר.",
     accounts_range: "בחרו מספר בין 1 ל-100.",
     google_not_configured: "ההתחברות עם Google עוד לא הופעלה באתר.",
     google_not_connected: "קודם צריך לחבר את חשבון ה-Google.",
@@ -1382,6 +1384,16 @@ overview: "סקירה", users: "משתמשים", broadcast: "שליחת עדכו
       noBroadcasts: "עוד לא נשלחו עדכונים.",
     },
     users: {
+      v2: {
+        filters: { all: "הכול", online: "מחוברים עכשיו", week: "פעילים השבוע", inactive: "לא פעילים", suspended: "מושעים", staff: "צוות והרשאות" },
+        sort: "מיון", sorts: { recent: "הצטרפו לאחרונה", active: "פעילות אחרונה", storage: "הכי הרבה נפח", messages: "הכי הרבה הודעות" },
+        pick: "בחרו משתמש מהרשימה כדי לראות את כל הפרטים ולנהל אותו",
+        joinedAgo: "הצטרף {when}", msgs: "{n} הודעות",
+        mailStorage: "אחסון מיילים", addresses: "כתובות", lastActive: "פעילות אחרונה",
+        driveCard: "דרייב", driveChange: "שינוי נפח", custom: "מותאם אישית",
+        manage: "ניהול", permissions: "הרשאות", danger: "אזור רגיש",
+        tag: "תג דיסקורד +{n}", linked: "כתובות של אותו אדם", close: "סגירה", noMatch: "אין משתמשים בסינון הזה.",
+      },
       onlineNow: "מחובר עכשיו", activeWeek: "פעיל השבוע", inactive: "לא פעיל", neverActive: "לא התחבר",       menu: {
         discordNone: "לא חיבר דיסקורד",
         discordUnknown: "משתמש דיסקורד",
@@ -1494,6 +1506,7 @@ overview: "סקירה", users: "משתמשים", broadcast: "שליחת עדכו
       accountsTitle: "מגבלת כתובות ל-{email}",
       accountsText: "כמה כתובות האדם הזה יכול ליצור (לכולם יש 5 בהתחלה). נספרות כל הכתובות שהוא יצר מאותו דפדפן.",
       accountsUsed: "כרגע בשימוש {used} מתוך {max}",
+      accountsTag: "הוא מקבל עוד {n} כתובות כי הוא שם את התג של Ranilix בדיסקורד. כאן קובעים רק את הבסיס, הבונוס מתווסף לבד.",
       accountsLabel: "מספר כתובות מותר",
       accountsSave: "שמירת המגבלה",
       accountsDone: "מגבלת הכתובות של {email} עודכנה",

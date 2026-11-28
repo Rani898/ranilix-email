@@ -19,7 +19,7 @@ import { inviteInfo, promoFooter, promoFooterOn, recordReferral, setPromoFooter 
 import { monthlySummaries, noteReceipt, receiptsRoute } from "./money.js";
 import { calendarRoute } from "./calendar.js";
 import { siteOwner, sitesCleanup, sitesRoute } from "./sites.js";
-import { createLogger, discordAdminStatus, discordInteraction, discordNotify, discordRegister, discordAccountsFor } from "./discord.js";
+import { createLogger, discordAdminStatus, discordInteraction, discordNotify, discordRegister, discordAccountsFor, tagBonusFor } from "./discord.js";
 
 /* ------------------------------------------------------------------ */
 /* Config & helpers                                                    */
@@ -298,7 +298,9 @@ async function groupInfo(env, ownerId) {
     env.DB.prepare("SELECT COUNT(*) AS n FROM account_owners WHERE owner_id = ? AND user_id != ?").bind(ownerId, ownerId).first(),
     env.DB.prepare("SELECT max_accounts FROM account_limits WHERE owner_id = ?").bind(ownerId).first(),
   ]);
-  return { used: own.n + linked.n, max: limit?.max_accounts ?? DEFAULT_ACCOUNTS };
+  // Wearing the Ranilix server tag on Discord adds a few more addresses (checked with Discord at most every 30 min).
+  const tagBonus = (await tagBonusFor(env, [ownerId], 2).catch(() => new Map())).get(ownerId) || 0;
+  return { used: own.n + linked.n, max: (limit?.max_accounts ?? DEFAULT_ACCOUNTS) + tagBonus, tagBonus };
 }
 
 /** The signed-in user behind any of the given session tokens (the browser sends its saved accounts). */
@@ -488,6 +490,7 @@ async function adminRoute(req, env, admin, path, url, log) {
       for (const r of (await env.DB.prepare(`SELECT user_id FROM temp_access WHERE user_id IN (${marks})`).bind(...ids).all()).results) tempSet.add(r.user_id);
     }
     const discordOf = await discordAccountsFor(env, ids).catch(() => new Map());
+    const tagOf = await tagBonusFor(env, owners, 0).catch(() => new Map());
     return json({
       total: total.n,
       users: results.map((u) => ({
@@ -495,7 +498,7 @@ async function adminRoute(req, env, admin, path, url, log) {
         drive: { used: driveUsed.get(u.id) || 0, quota: isAdmin(env, u.username) ? maxQ : Math.min(driveQuota.get(u.id) ?? defaultQuota, maxQ), custom: driveQuota.has(u.id) },
         id: String(u.id), email: `${u.username}@${env.MAIL_DOMAIN}`, createdAt: u.created_at, lastLoginAt: u.last_login_at, lastActiveAt: Math.max(u.last_login_at || 0, u.last_seen || 0) || null,
         messages: u.messages, storageBytes: u.storage, suspended: !!u.suspended, admin: isAdmin(env, u.username),
-        accounts: { used: used.get(u.owner_id) || 1, max: limits.get(u.owner_id) ?? DEFAULT_ACCOUNTS },
+        accounts: { used: used.get(u.owner_id) || 1, max: (limits.get(u.owner_id) ?? DEFAULT_ACCOUNTS) + (tagOf.get(u.owner_id) || 0), tagBonus: tagOf.get(u.owner_id) || 0 },
         linked: linked.get(u.owner_id) || [],
       })),
     });

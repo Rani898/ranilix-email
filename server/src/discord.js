@@ -77,6 +77,63 @@ async function rememberName(env, user) {
   } catch { /* not important */ }
 }
 
+/* ---- Server tag bonus: wear the Ranilix tag on your Discord profile, get more addresses ---- */
+
+export const TAG_BONUS = 5;
+const TAG_FRESH = 30 * 60 * 1000; // re-ask Discord at most every 30 minutes per person
+
+async function tagGuild(env) {
+  if (env.DISCORD_GUILD_ID) return String(env.DISCORD_GUILD_ID);
+  const r = await env.DB.prepare("SELECT value FROM settings WHERE key = 'discord_guild'").first().catch(() => null);
+  return r?.value || null;
+}
+const wears = (user, guild) => !!(guild && user?.primary_guild?.identity_enabled && String(user.primary_guild.identity_guild_id) === guild);
+
+/** Save whether this Discord user wears our tag right now (from any user object Discord gave us). */
+async function noteTag(env, user, guild) {
+  if (!user?.id || !("primary_guild" in user)) return null;
+  const on = wears(user, guild);
+  try {
+    await env.DB.prepare("INSERT INTO discord_tags (discord_id, wearing, checked_at) VALUES (?, ?, ?) ON CONFLICT(discord_id) DO UPDATE SET wearing = excluded.wearing, checked_at = excluded.checked_at")
+      .bind(String(user.id), on ? 1 : 0, Date.now()).run();
+  } catch { /* not important */ }
+  return on;
+}
+
+/**
+ * Extra addresses per person (owner id -> TAG_BONUS or 0): any verified Discord account in the person's group that wears the tag.
+ * refresh: how many stale people may be re-checked with Discord now (0 = only what we already know).
+ */
+export async function tagBonusFor(env, ownerIds, refresh = 0) {
+  const out = new Map(ownerIds.map((o) => [o, 0]));
+  if (!ownerIds.length) return out;
+  const guild = await tagGuild(env);
+  if (!guild) return out;
+  const marks = ownerIds.map(() => "?").join(",");
+  let rows;
+  try {
+    ({ results: rows } = await env.DB.prepare(`SELECT COALESCE(ao.owner_id, u.id) AS o, l.discord_id, t.wearing, t.checked_at FROM users u
+      LEFT JOIN account_owners ao ON ao.user_id = u.id
+      JOIN discord_links l ON l.user_id = u.id AND l.verified_at IS NOT NULL
+      LEFT JOIN discord_tags t ON t.discord_id = l.discord_id
+      WHERE COALESCE(ao.owner_id, u.id) IN (${marks})`).bind(...ownerIds).all());
+  } catch { return out; }
+  let asked = 0;
+  for (const r of rows) {
+    let on = !!r.wearing;
+    if (env.DISCORD_BOT_TOKEN && asked < refresh && (!r.checked_at || Date.now() - r.checked_at > TAG_FRESH)) {
+      asked++;
+      try {
+        const u = await rest(env, "GET", `/users/${r.discord_id}`);
+        await rememberName(env, u);
+        on = !!(await noteTag(env, { primary_guild: null, ...u }, guild));
+      } catch { /* keep what we knew */ }
+    }
+    if (on) out.set(r.o, TAG_BONUS);
+  }
+  return out;
+}
+
 /**
  * Discord accounts linked to these Ranilix users: Map(userId -> { id, username, globalName, avatar }).
  * Names we never saw are asked from Discord (a few at a time) and kept.
@@ -216,6 +273,7 @@ export async function discordInteraction(req, env, h) {
 
   const user = i.member?.user || i.user || {};
   await rememberName(env, user);
+  await noteTag(env, user, await tagGuild(env));
   const name = i.data?.name;
   const options = i.data?.options || [];
   const sub = options[0]?.type === 1 ? ` ${options[0].name}` : "";
@@ -326,7 +384,7 @@ export async function discordInteraction(req, env, h) {
         }
         const u = await env.DB.prepare("SELECT username FROM users WHERE id = ?").bind(row.user_id).first();
         h.log?.("verify", "📧 אימות כתובת Ranilix", { "משתמש": `<@${user.id}>`, "כתובת": `${u?.username || "?"}@${domain}` });
-        return reply(h.json, `🎉 אומת!${roleNote}`);
+        return reply(h.json, `🎉 אומת!${roleNote}\n💡 שימו את התג של השרת בפרופיל הדיסקורד שלכם וקבלו עוד ${TAG_BONUS} כתובות מייל באתר!`);
       }
     }
 
@@ -544,6 +602,7 @@ async function runSetup(env, i) {
 async function verifyButton(env, i, h) {
   const user = i.member?.user || {};
   await rememberName(env, user);
+  await noteTag(env, user, await tagGuild(env));
   try {
     const roleId = (await discordSettings(env)).member_role;
     if (!roleId) return reply(h.json, "האימות עוד לא הוגדר. בקשו מהצוות להריץ /verify-panel.");

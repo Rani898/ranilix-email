@@ -61,7 +61,7 @@ function seed() {
     storageBytes: ((i * 389) % 2400) * 1024,
     suspended: n === "omer",
     admin: false,
-    accounts: { used: 1 + (i % 3), max: 5 },
+    accounts: { used: 1 + (i % 3), max: i === 1 ? 10 : 5, tagBonus: i === 1 ? 5 : 0 },
     drive: { used: ((i * 7919) % 90) * 1024 * 1024, quota: 100 * 1024 * 1024, custom: false },
   }));
   users.push({ id: "1", email: me, createdAt: now - 20 * DAY, lastLoginAt: now, messages: 9, storageBytes: 0, suspended: false, admin: true, accounts: { used: 1, max: 5 } });

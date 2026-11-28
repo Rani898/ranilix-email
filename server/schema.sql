@@ -513,3 +513,10 @@ CREATE TABLE IF NOT EXISTS promo_footer_off (
   user_id      INTEGER PRIMARY KEY,
   at           INTEGER NOT NULL
 );
+
+-- Discord server tag: people who wear the Ranilix tag on their Discord profile get extra addresses.
+CREATE TABLE IF NOT EXISTS discord_tags (
+  discord_id TEXT PRIMARY KEY,
+  wearing    INTEGER NOT NULL DEFAULT 0,
+  checked_at INTEGER NOT NULL
+);

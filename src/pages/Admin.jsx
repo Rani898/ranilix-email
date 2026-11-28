@@ -15,7 +15,6 @@ import {
   Copy,
   Eye,
   Flag,
-  MoreHorizontal,
   Headset,
   Hourglass,
   RotateCcw,
@@ -581,120 +580,6 @@ function Overview({ go, name }) {
 /* ---------- Users ---------- */
 
 /** One "Actions" button per user: a menu with every option and a short line on what it does. */
-function UserActionsMenu({ user, onPick }) {
-  const { t } = useI18n();
-  const [pos, setPos] = useState(null); // where the open menu sits (fixed, so the table's scroll box can't clip it)
-  const btn = useRef(null);
-  const menu = useRef(null);
-  const open = !!pos;
-
-  const toggle = () => {
-    if (open) return setPos(null);
-    const r = btn.current.getBoundingClientRect();
-    const width = 300;
-    const rtl = document.documentElement.dir === "rtl";
-    const left = Math.min(Math.max(8, rtl ? r.left : r.right - width), window.innerWidth - width - 8);
-    const below = window.innerHeight - r.bottom;
-    setPos(below > 560 || below > r.top ? { left, top: r.bottom + 6, width } : { left, bottom: window.innerHeight - r.top + 6, width });
-  };
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (e) => { if (!menu.current?.contains(e.target) && !btn.current?.contains(e.target)) setPos(null); };
-    const onKey = (e) => { if (e.key === "Escape") { setPos(null); btn.current?.focus(); } };
-    const onScroll = (e) => { if (!menu.current?.contains(e.target)) setPos(null); };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", onKey);
-    window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", onScroll);
-    menu.current?.querySelector("[role=menuitem]")?.focus({ preventScroll: true });
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", onKey);
-      window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", onScroll);
-    };
-  }, [open]);
-
-  const m = (k) => t(`admin.users.menu.${k}`);
-  const [copied, setCopied] = useState(false);
-  const copyMention = async () => {
-    try { await navigator.clipboard.writeText(`<@${user.discord.id}>`); } catch { /* shown anyway */ }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
-  };
-  const items = [
-    { kind: "linked", icon: Link2, title: m("linked"), desc: m("linkedDesc") },
-    { kind: "accounts", icon: Mails, title: m("accounts"), desc: m("accountsDesc") },
-    { kind: "drive", icon: HardDrive, title: m("drive"), desc: m("driveDesc") },
-    { kind: "reset", icon: KeyRound, title: m("reset"), desc: m("resetDesc") },
-    ...(user.admin ? [] : [
-      { kind: "staff", icon: Headset, title: m("staff"), desc: m("staffDesc"), on: !!user.staff },
-      { kind: "temp", icon: Hourglass, title: m("temp"), desc: m("tempDesc"), on: !!user.tempAccess },
-      { sep: true },
-      user.suspended
-        ? { kind: "restore", icon: UserCheck, title: m("restore"), desc: m("restoreDesc") }
-        : { kind: "suspend", icon: UserX, title: m("suspend"), desc: m("suspendDesc"), warn: true },
-      { kind: "delete", icon: Trash2, title: m("delete"), desc: m("deleteDesc"), danger: true },
-    ]),
-  ];
-  const onKeyNav = (e) => {
-    if (!["ArrowDown", "ArrowUp"].includes(e.key)) return;
-    e.preventDefault();
-    const list = [...menu.current.querySelectorAll("button")];
-    const i = list.indexOf(document.activeElement);
-    list[(i + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length]?.focus();
-  };
-
-  return (
-    <>
-      <button ref={btn} type="button" onClick={toggle} aria-haspopup="menu" aria-expanded={open} aria-label={t("admin.users.menu.open", { email: user.email })}
-        className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm font-semibold transition ${open ? "border-brand-500 bg-brand-50 text-brand-700" : "border-slate-200 text-slate-700 hover:bg-slate-100"}`}>
-        {t("admin.users.menu.label")} <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-      </button>
-      {open && (
-        <div ref={menu} role="menu" aria-label={t("admin.users.menu.open", { email: user.email })} onKeyDown={onKeyNav}
-          className="fixed z-50 max-h-[min(40rem,calc(100dvh-1rem))] overflow-y-auto rounded-2xl border border-slate-200 bg-surface p-1.5 text-start shadow-xl animate-[supportIn_.12s_ease-out]"
-          style={{ left: pos.left, top: pos.top, bottom: pos.bottom, width: pos.width }}>
-          <p dir="ltr" className="truncate px-3 pb-1.5 pt-1 text-xs font-semibold text-slate-500 rtl:text-right">{user.email}</p>
-          {user.discord ? (
-            <div className="mx-1 mb-1.5 flex items-center gap-2.5 rounded-xl bg-[#5865F2]/10 px-2.5 py-2">
-              {user.discord.avatar
-                ? <img src={user.discord.avatar} alt="" className="h-8 w-8 shrink-0 rounded-full" />
-                : <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#5865F2] text-white"><DiscordMark className="h-4 w-4" /></span>}
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-bold text-slate-900"><bdi>{user.discord.globalName || user.discord.username || m("discordUnknown")}</bdi></span>
-                <span dir="ltr" className="block truncate text-xs text-slate-600 rtl:text-right">{user.discord.username ? `@${user.discord.username}` : user.discord.id}</span>
-              </span>
-              <button type="button" onClick={copyMention} title={m("discordCopyHint")}
-                className="shrink-0 rounded-lg bg-[#5865F2] px-2.5 py-1.5 text-xs font-bold text-white hover:bg-[#4752c4]">{copied ? m("discordCopied") : m("discordCopy")}</button>
-              <a href={`https://discord.com/users/${user.discord.id}`} target="_blank" rel="noopener noreferrer" aria-label={m("discordOpen")} title={m("discordOpen")}
-                className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[#5865F2] hover:bg-[#5865F2]/15"><ExternalLink className="h-4 w-4" /></a>
-            </div>
-          ) : (
-            <p className="mx-1 mb-1.5 flex items-center gap-2 rounded-xl bg-slate-50 px-2.5 py-2 text-xs text-slate-500"><DiscordMark className="h-4 w-4 text-slate-400" />{m("discordNone")}</p>
-          )}
-          {items.map((it, i) => it.sep ? <div key={`sep${i}`} className="my-1.5 border-t border-slate-100" role="separator" /> : (
-            <button key={it.kind} type="button" role="menuitem" onClick={() => { setPos(null); onPick(it.kind); }}
-              className={`flex w-full items-start gap-3 rounded-xl px-3 py-2 text-start transition focus:outline-none ${it.danger ? "hover:bg-rose-50 focus:bg-rose-50" : "hover:bg-slate-50 focus:bg-slate-100"}`}>
-              <span className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg ${it.danger ? "bg-rose-50 text-rose-600" : it.warn ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-600"}`}><it.icon className="h-4 w-4" aria-hidden="true" /></span>
-              <span className="min-w-0 flex-1">
-                <span className={`flex items-center gap-2 text-sm font-semibold ${it.danger ? "text-rose-700" : "text-slate-900"}`}>
-                  {it.title}
-                  {it.on !== undefined && (
-                    <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${it.on ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{it.on ? m("on") : m("off")}</span>
-                  )}
-                </span>
-                <span className="mt-0.5 block text-xs leading-relaxed text-slate-500">{it.desc}</span>
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-    </>
-  );
-}
-
 function DiscordMark({ className = "" }) {
   return (
     <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
@@ -917,7 +802,8 @@ function AccountsModal({ user, onClose, onDone }) {
   const { t } = useI18n();
   const errorText = useErrorText();
   const used = user.accounts?.used ?? 1;
-  const [max, setMax] = useState(String(user.accounts?.max ?? 5));
+  const bonus = user.accounts?.tagBonus || 0;
+  const [max, setMax] = useState(String((user.accounts?.max ?? 5) - bonus));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const n = Number(max);
@@ -931,6 +817,7 @@ function AccountsModal({ user, onClose, onDone }) {
       footer={<><Button variant="ghost" onClick={onClose}>{t("admin.users.cancel")}</Button><Button onClick={run} disabled={busy || !valid}>{busy && <Loader2 className="h-4 w-4 animate-spin" />}{t("admin.users.accountsSave")}</Button></>}>
       <p>{t("admin.users.accountsText")}</p>
       <p className="mt-3 font-semibold text-slate-800">{t("admin.users.accountsUsed", { used, max: user.accounts?.max ?? 5 })}</p>
+      {bonus > 0 && <p className="mt-2 rounded-xl bg-[#5865F2]/10 px-3 py-2 text-sm text-slate-700">{t("admin.users.accountsTag", { n: bonus })}</p>}
       <LinkedList user={user} />
       <label htmlFor="accounts-max" className="mt-4 block text-sm font-semibold text-slate-800">{t("admin.users.accountsLabel")}</label>
       <div className="mt-1.5 flex items-center gap-2">
@@ -967,6 +854,161 @@ function DeleteModal({ user, onClose, onDone }) {
   );
 }
 
+function userState(u) {
+  if (u.admin) return "admin";
+  if (u.suspended) return "suspended";
+  const last = u.lastActiveAt || u.lastLoginAt || 0;
+  if (!last) return "never";
+  const age = Date.now() - last;
+  return age < 20 * 60 * 1000 ? "online" : age < 7 * DAY ? "week" : "inactive";
+}
+
+const STATE_DOT = { admin: "bg-brand-500", suspended: "bg-rose-500", never: "bg-slate-300", online: "bg-emerald-500", week: "bg-sky-500", inactive: "bg-slate-400" };
+const USER_FILTERS = {
+  all: () => true,
+  online: (u) => userState(u) === "online",
+  week: (u) => ["online", "week"].includes(userState(u)),
+  inactive: (u) => ["inactive", "never"].includes(userState(u)),
+  suspended: (u) => !!u.suspended,
+  staff: (u) => !!(u.staff || u.tempAccess),
+};
+const USER_SORTS = {
+  recent: (a, b) => b.createdAt - a.createdAt,
+  active: (a, b) => (b.lastActiveAt || b.lastLoginAt || 0) - (a.lastActiveAt || a.lastLoginAt || 0),
+  storage: (a, b) => ((b.storageBytes || 0) + (b.drive?.used || 0)) - ((a.storageBytes || 0) + (a.drive?.used || 0)),
+  messages: (a, b) => (b.messages || 0) - (a.messages || 0),
+};
+
+function UserAvatar({ user, size = "h-10 w-10 text-sm" }) {
+  const st = userState(user);
+  return (
+    <span className="relative shrink-0" aria-hidden="true">
+      <span className={`grid place-items-center rounded-full bg-gradient-to-br from-brand-100 to-brand-200 font-bold text-brand-700 ${size}`}>{user.email[0].toUpperCase()}</span>
+      <span className={`absolute -bottom-0.5 -end-0.5 h-3 w-3 rounded-full ring-2 ring-[var(--color-surface,#fff)] ${STATE_DOT[st]} ${st === "online" ? "animate-pulse" : ""}`} />
+    </span>
+  );
+}
+
+function StatBox({ label, value, onClick }) {
+  const Tag = onClick ? "button" : "div";
+  return (
+    <Tag type={onClick ? "button" : undefined} onClick={onClick}
+      className={`rounded-2xl border border-slate-200 bg-surface px-3 py-2.5 text-start ${onClick ? "transition hover:border-brand-400 hover:bg-brand-50" : ""}`}>
+      <span className="block text-xs font-semibold text-slate-500">{label}</span>
+      <span className="mt-0.5 block truncate text-lg font-extrabold tabular-nums text-slate-900"><bdi dir="ltr">{value}</bdi></span>
+    </Tag>
+  );
+}
+
+function ActionRow({ icon: Icon, title, desc, onClick, tone = "default", right }) {
+  const tones = { default: "bg-slate-100 text-slate-600", warn: "bg-amber-50 text-amber-700", danger: "bg-rose-50 text-rose-600" };
+  return (
+    <button type="button" onClick={onClick}
+      className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-start transition ${tone === "danger" ? "hover:bg-rose-50" : "hover:bg-slate-50"}`}>
+      <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${tones[tone]}`}><Icon className="h-4 w-4" aria-hidden="true" /></span>
+      <span className="min-w-0 flex-1">
+        <span className={`block text-sm font-semibold ${tone === "danger" ? "text-rose-700" : "text-slate-900"}`}>{title}</span>
+        {desc && <span className="block text-xs text-slate-500">{desc}</span>}
+      </span>
+      {right}
+    </button>
+  );
+}
+
+function OnOff({ on }) {
+  return (
+    <span className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${on ? "bg-brand-600" : "bg-slate-300"}`} aria-hidden="true">
+      <span className={`absolute h-5 w-5 rounded-full bg-white shadow transition-all ${on ? "start-[1.375rem]" : "start-0.5"}`} />
+    </span>
+  );
+}
+
+function UserDetail({ user, onAction, onPick, onClose }) {
+  const { t } = useI18n();
+  const f = useFormatters();
+  const m = (k) => t(`admin.users.menu.${k}`);
+  const v = (k, vars) => t(`admin.users.v2.${k}`, vars);
+  const last = user.lastActiveAt || user.lastLoginAt;
+  const dq = user.drive?.quota || 0;
+  const pct = dq ? Math.min(100, Math.round(((user.drive?.used || 0) / dq) * 100)) : 0;
+  return (
+    <div className="space-y-5 p-5">
+      <div className="flex items-start gap-4">
+        <UserAvatar user={user} size="h-14 w-14 text-xl" />
+        <div className="min-w-0 flex-1">
+          <p dir="ltr" className="truncate text-lg font-extrabold text-slate-900 rtl:text-right">{user.email}</p>
+          <p className="mt-0.5 text-sm text-slate-500">{v("joinedAgo", { when: f.date(user.createdAt) })}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5"><StatusPill user={user} /><RolePills user={user} /></div>
+        </div>
+        {onClose && (
+          <button type="button" onClick={onClose} aria-label={v("close")} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100"><X className="h-5 w-5" /></button>
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <StatBox label={t("admin.users.messages")} value={f.num(user.messages || 0)} />
+        <StatBox label={v("mailStorage")} value={formatBytes(user.storageBytes || 0)} />
+        <StatBox label={v("lastActive")} value={last ? f.relative(last) : t("admin.users.never")} />
+        <StatBox label={v("addresses")} value={user.admin ? "∞" : user.accounts ? `${user.accounts.used}/${user.accounts.max}` : "–"} onClick={() => onAction("accounts")} />
+      </div>
+      {user.accounts?.tagBonus > 0 && (
+        <p className="-mt-3 flex items-center gap-2 rounded-xl bg-[#5865F2]/10 px-3 py-2 text-xs font-semibold text-[#4752c4] dark:text-[#a5acff]"><DiscordMark className="h-4 w-4" />{v("tag", { n: user.accounts.tagBonus })}</p>
+      )}
+
+      <div className="rounded-2xl border border-slate-200 bg-surface p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2 text-sm font-semibold text-slate-800"><HardDrive className="h-4 w-4 text-slate-500" />{v("driveCard")}
+            {user.drive?.custom && <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-bold text-violet-700">{v("custom")}</span>}
+          </span>
+          <button type="button" onClick={() => onAction("drive")} className="rounded-lg px-2 py-1 text-xs font-bold text-brand-700 hover:bg-brand-50">{v("driveChange")}</button>
+        </div>
+        <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-slate-100">
+          <div className={`h-full rounded-full ${pct > 85 ? "bg-rose-500" : pct > 60 ? "bg-amber-500" : "bg-brand-600"}`} style={{ width: `${Math.max(pct, 2)}%` }} />
+        </div>
+        <p className="mt-1.5 text-xs text-slate-500"><bdi dir="ltr">{formatBytes(user.drive?.used || 0)} / {formatBytes(dq)}</bdi> · {pct}%</p>
+      </div>
+
+      {user.linked?.length > 1 && (
+        <div>
+          <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{v("linked")}</p>
+          <LinkedList user={user} onPick={onPick} />
+        </div>
+      )}
+
+      <div>
+        <p className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-500">{v("manage")}</p>
+        <ActionRow icon={KeyRound} title={m("reset")} desc={m("resetDesc")} onClick={() => onAction("reset")} />
+        <ActionRow icon={Mails} title={m("accounts")} desc={m("accountsDesc")} onClick={() => onAction("accounts")} />
+        {user.discord && (
+          <a href={`https://discord.com/users/${user.discord.id}`} target="_blank" rel="noopener noreferrer"
+            className="flex items-center gap-3 rounded-xl px-3 py-2.5 hover:bg-slate-50">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-[#5865F2] text-white"><DiscordMark className="h-4 w-4" /></span>
+            <span className="min-w-0 flex-1 text-sm font-semibold text-slate-900"><bdi>{user.discord.globalName || user.discord.username || m("discordUnknown")}</bdi></span>
+            <ExternalLink className="h-4 w-4 text-slate-400" />
+          </a>
+        )}
+      </div>
+
+      {!user.admin && (
+        <>
+          <div>
+            <p className="mb-1 text-xs font-bold uppercase tracking-wide text-slate-500">{v("permissions")}</p>
+            <ActionRow icon={Headset} title={m("staff")} desc={m("staffDesc")} onClick={() => onAction("staff")} right={<OnOff on={!!user.staff} />} />
+            <ActionRow icon={Hourglass} title={m("temp")} desc={m("tempDesc")} onClick={() => onAction("temp")} right={<OnOff on={!!user.tempAccess} />} />
+          </div>
+          <div className="rounded-2xl border border-rose-200/70 p-1.5">
+            <p className="px-3 pb-1 pt-1.5 text-xs font-bold uppercase tracking-wide text-rose-600">{v("danger")}</p>
+            {user.suspended
+              ? <ActionRow icon={UserCheck} title={m("restore")} desc={m("restoreDesc")} onClick={() => onAction("restore")} />
+              : <ActionRow icon={UserX} title={m("suspend")} desc={m("suspendDesc")} tone="warn" onClick={() => onAction("suspend")} />}
+            <ActionRow icon={Trash2} title={m("delete")} desc={m("deleteDesc")} tone="danger" onClick={() => onAction("delete")} />
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function UsersTab({ toast }) {
   const { t } = useI18n();
   const f = useFormatters();
@@ -975,6 +1017,11 @@ function UsersTab({ toast }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [dialog, setDialog] = useState(null); // { kind, user }
+  const [filter, setFilter] = useState("all");
+  const [sort, setSort] = useState("recent");
+  const [selId, setSelId] = useState(null);
+  const [sheet, setSheet] = useState(false); // phone: details open over the list
+  const v = (k, vars) => t(`admin.users.v2.${k}`, vars);
 
   const load = useCallback(async (query, append = false, offset = 0) => {
     try {
@@ -989,6 +1036,10 @@ function UsersTab({ toast }) {
     return () => clearTimeout(timer);
   }, [q, load]);
 
+  const counts = useMemo(() => Object.fromEntries(Object.entries(USER_FILTERS).map(([k, fn]) => [k, data ? data.users.filter(fn).length : 0])), [data]);
+  const list = useMemo(() => (data ? data.users.filter(USER_FILTERS[filter]).sort(USER_SORTS[sort]) : []), [data, filter, sort]);
+  const selected = data?.users.find((u) => u.id === selId) || list[0] || null;
+
   const restore = async (u) => {
     try { await adminApi.setSuspended(u.id, false); toast(t("admin.users.restoredToast", { email: u.email })); load(q); } catch (e) { toast(errorText(e)); }
   };
@@ -1000,88 +1051,103 @@ function UsersTab({ toast }) {
       load(q);
     } catch (e) { toast(errorText(e)); }
   };
+  const act = (u) => (kind) => {
+    if (kind === "restore") restore(u);
+    else if (kind === "temp") toggleTemp(u);
+    else setDialog({ kind, user: u });
+  };
+  const pickEmail = (email) => {
+    const u = data?.users.find((x) => x.email === email);
+    if (u) { setFilter("all"); setSelId(u.id); } else setQ(email.split("@")[0]);
+  };
+  const choose = (u) => { setSelId(u.id); setSheet(true); };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader title={t("admin.users.title")} subtitle={data ? t("admin.users.subtitle", { n: f.num(data.total) }) : " "}>
-        <label className="flex w-full items-center gap-2 rounded-xl border border-slate-300 bg-surface px-3 focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-brand-100 sm:w-72">
-          <Search className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
-          <input id="user-search" dir="ltr" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("admin.users.search")} aria-label={t("admin.users.search")} className="w-full bg-transparent py-2.5 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none rtl:text-right" />
-        </label>
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+          <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-300 bg-surface px-3 focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-brand-100 sm:w-72 sm:flex-none">
+            <Search className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+            <input id="user-search" dir="ltr" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("admin.users.search")} aria-label={t("admin.users.search")} className="w-full bg-transparent py-2.5 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none rtl:text-right" />
+          </label>
+          <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label={v("sort")}
+            className="rounded-xl border border-slate-300 bg-surface px-3 py-2.5 text-sm font-semibold text-slate-700 focus:border-brand-500 focus:outline-none">
+            {Object.keys(USER_SORTS).map((k) => <option key={k} value={k}>{t(`admin.users.v2.sorts.${k}`)}</option>)}
+          </select>
+        </div>
       </PageHeader>
+
+      <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="tablist" aria-label={v("sort")}>
+        {Object.keys(USER_FILTERS).map((k) => (
+          <button key={k} type="button" role="tab" aria-selected={filter === k} onClick={() => setFilter(k)}
+            className={`inline-flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-2 text-sm font-semibold transition ${filter === k ? "border-brand-600 bg-brand-600 text-white shadow-sm" : "border-slate-200 bg-surface text-slate-700 hover:border-brand-300"}`}>
+            {k !== "all" && k !== "staff" && <span className={`h-2 w-2 rounded-full ${filter === k ? "bg-white" : STATE_DOT[k === "week" ? "week" : k]}`} aria-hidden="true" />}
+            {t(`admin.users.v2.filters.${k}`)}
+            <span className={`rounded-full px-1.5 text-xs tabular-nums ${filter === k ? "bg-white/20" : "bg-slate-100 text-slate-600"}`}>{counts[k]}</span>
+          </button>
+        ))}
+      </div>
 
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
       {!data ? <Spinner /> : (
-        <Card className="overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                <tr>
-                  {["user", "joined", "lastLogin", "messages", "storage", "drive", "addresses", "status"].map((k) => (
-                    <th key={k} scope="col" className={`px-4 py-3 font-semibold ${["messages", "storage", "drive", "addresses"].includes(k) ? "text-end" : "text-start"}`}>{t(`admin.users.${k}`)}</th>
-                  ))}
-                  <th scope="col" className="px-4 py-3 text-end font-semibold"><span className="sr-only">{t("admin.users.actions")}</span></th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {data.users.length === 0 && (
-                  <tr><td colSpan={9} className="px-4 py-12 text-center text-slate-500">{t("admin.users.empty")}</td></tr>
-                )}
-                {data.users.map((u) => (
-                  <tr key={u.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-3">
-                      <div className="flex items-center gap-3">
-                        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-brand-100 text-xs font-bold text-brand-700" aria-hidden="true">{u.email[0].toUpperCase()}</span>
-                        <div className="min-w-0">
-                          <span dir="ltr" className="block truncate font-medium text-slate-900">{u.email}</span>
-                          {u.linked?.length > 1 && (
-                            <button type="button" onClick={() => setDialog({ kind: "linked", user: u })} className="mt-0.5 inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-violet-50 px-2 py-0.5 text-xs font-semibold text-violet-700 hover:bg-violet-100">
-                              <Link2 className="h-3 w-3" aria-hidden="true" />{t("admin.users.linkedBadge", { n: u.linked.length - 1 })}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-slate-600">{f.date(u.createdAt)}</td>
-                    <td className="whitespace-nowrap px-4 py-3 text-slate-600">{u.lastActiveAt || u.lastLoginAt ? f.relative(u.lastActiveAt || u.lastLoginAt) : <span className="text-slate-400">{t("admin.users.never")}</span>}</td>
-                    <td className="px-4 py-3 text-end tabular-nums text-slate-700">{f.num(u.messages)}</td>
-                    <td className="px-4 py-3 text-end tabular-nums text-slate-700"><bdi dir="ltr">{formatBytes(u.storageBytes)}</bdi></td>
-                    <td className="px-4 py-3 text-end tabular-nums text-slate-700">
-                      <button type="button" onClick={() => setDialog({ kind: "drive", user: u })} className="whitespace-nowrap rounded-lg px-2 py-1 text-xs font-semibold hover:bg-slate-100" title={t("admin.users.driveAction")}>
-                        <bdi dir="ltr">{u.drive ? `${formatBytes(u.drive.used)} / ${formatBytes(u.drive.quota)}` : "–"}</bdi>
-                      </button>
-                    </td>
-                    <td className="px-4 py-3 text-end tabular-nums text-slate-700">
-                      <button type="button" onClick={() => setDialog({ kind: "accounts", user: u })} className="rounded-lg px-2 py-1 font-semibold hover:bg-slate-100" title={t("admin.users.accountsAction")}>
-                        <bdi dir="ltr">{u.admin ? "∞" : u.accounts ? `${u.accounts.used}/${u.accounts.max}` : "–"}</bdi>
-                      </button>
-                    </td>
-                    <td className="px-4 py-3"><StatusPill user={u} /><RolePills user={u} /></td>
-                    <td className="px-4 py-2 text-end">
-                      <UserActionsMenu user={u} onPick={(kind) => {
-                        if (kind === "restore") restore(u);
-                        else if (kind === "temp") toggleTemp(u);
-                        else setDialog({ kind, user: u });
-                      }} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
+          <Card className="overflow-hidden">
+            {list.length === 0 && <p className="px-4 py-16 text-center text-slate-500">{data.users.length ? v("noMatch") : t("admin.users.empty")}</p>}
+            <ul className="divide-y divide-slate-100">
+              {list.map((u) => {
+                const on = selected?.id === u.id;
+                const last = u.lastActiveAt || u.lastLoginAt;
+                return (
+                  <li key={u.id}>
+                    <button type="button" onClick={() => choose(u)} aria-current={on || undefined}
+                      className={`flex w-full items-center gap-3 px-4 py-3 text-start transition ${on ? "bg-brand-50" : "hover:bg-slate-50"}`}>
+                      <UserAvatar user={u} />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2">
+                          <span dir="ltr" className="truncate font-semibold text-slate-900">{u.email}</span>
+                          {u.admin && <ShieldCheck className="h-4 w-4 shrink-0 text-brand-600" aria-label={t("admin.users.admin")} />}
+                          {u.staff && <Headset className="h-3.5 w-3.5 shrink-0 text-sky-600" aria-label={t("admin.users.staffPill")} />}
+                          {u.tempAccess && <Hourglass className="h-3.5 w-3.5 shrink-0 text-violet-600" aria-label={t("admin.users.tempPill")} />}
+                          {u.accounts?.tagBonus > 0 && <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[#5865F2]/15 px-1.5 text-[11px] font-bold text-[#4752c4]" title={v("tag", { n: u.accounts.tagBonus })}><DiscordMark className="h-3 w-3" />+{u.accounts.tagBonus}</span>}
+                          {u.linked?.length > 1 && <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-violet-50 px-1.5 text-[11px] font-bold text-violet-700"><Link2 className="h-3 w-3" />{u.linked.length}</span>}
+                        </span>
+                        <span className="mt-0.5 block truncate text-xs text-slate-500">
+                          {last ? f.relative(last) : t("admin.users.never")} · {v("msgs", { n: f.num(u.messages || 0) })} · <bdi dir="ltr">{formatBytes((u.storageBytes || 0) + (u.drive?.used || 0))}</bdi>
+                        </span>
+                      </span>
+                      <span className="hidden sm:block"><StatusPill user={u} /></span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {data.users.length < data.total && (
+              <div className="border-t border-slate-200 p-3 text-center">
+                <Button variant="ghost" onClick={() => load(q, true, data.users.length)}>{t("admin.users.loadMore")}</Button>
+              </div>
+            )}
+          </Card>
+
+          <Card className="sticky top-4 hidden max-h-[calc(100dvh-2rem)] overflow-y-auto lg:block">
+            {selected ? <UserDetail user={selected} onAction={act(selected)} onPick={pickEmail} />
+              : <p className="px-6 py-16 text-center text-slate-500">{v("pick")}</p>}
+          </Card>
+        </div>
+      )}
+
+      {sheet && selected && (
+        <div className="fixed inset-0 z-40 flex items-end bg-black/50 lg:hidden" onClick={() => setSheet(false)}>
+          <div className="max-h-[88dvh] w-full overflow-y-auto rounded-t-3xl bg-surface shadow-2xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={selected.email}>
+            <UserDetail user={selected} onAction={act(selected)} onPick={pickEmail} onClose={() => setSheet(false)} />
           </div>
-          {data.users.length < data.total && (
-            <div className="border-t border-slate-200 p-3 text-center">
-              <Button variant="ghost" onClick={() => load(q, true, data.users.length)}>{t("admin.users.loadMore")}</Button>
-            </div>
-          )}
-        </Card>
+        </div>
       )}
 
       {dialog?.kind === "suspend" && <SuspendModal user={dialog.user} onClose={() => setDialog(null)} onDone={done("admin.users.suspendedToast", dialog.user)} />}
       {dialog?.kind === "reset" && <ResetModal user={dialog.user} onClose={() => setDialog(null)} onDone={done("admin.users.resetDone", dialog.user)} />}
       {dialog?.kind === "drive" && <DriveQuotaModal user={dialog.user} onClose={() => setDialog(null)} onDone={done("admin.users.driveDone", dialog.user)} />}
       {dialog?.kind === "staff" && <StaffModal user={dialog.user} onClose={() => setDialog(null)} onDone={done(dialog.user.staff ? "admin.users.staffRemovedToast" : "admin.users.staffAddedToast", dialog.user)} />}
-      {dialog?.kind === "linked" && <LinkedModal user={dialog.user} onClose={() => setDialog(null)} onPick={(email) => { setDialog(null); setQ(email.split("@")[0]); }} />}
+      {dialog?.kind === "linked" && <LinkedModal user={dialog.user} onClose={() => setDialog(null)} onPick={(email) => { setDialog(null); pickEmail(email); }} />}
       {dialog?.kind === "accounts" && <AccountsModal user={dialog.user} onClose={() => setDialog(null)} onDone={done("admin.users.accountsDone", dialog.user)} />}
       {dialog?.kind === "delete" && <DeleteModal user={dialog.user} onClose={() => setDialog(null)} onDone={done("admin.users.deletedToast", dialog.user)} />}
     </div>
