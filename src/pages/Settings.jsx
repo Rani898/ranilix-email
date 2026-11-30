@@ -17,9 +17,19 @@ import { applySkin } from "../lib/skin.js";
 import { AuthError, changePassword, deleteAccount, getAutoReply, getMe, getProfile, logOut, removeAvatar, revokeOtherSessions, revokeSession, saveAutoReply, sessions as listSessions, setAvatar, updateProfile } from "../lib/api.js";
 
 /** Square-crop and shrink a picture to 256px JPEG in the browser (keeps uploads small). */
+const MAX_GIF_BYTES = 1024 * 1024; // must match the server limit
+
 function toAvatarDataUrl(file) {
   return new Promise((resolve, reject) => {
     if (!/^image\//.test(file.type)) return reject(new Error("type"));
+    // GIFs are kept as they are, so the animation plays (a canvas would freeze it on the first frame).
+    if (file.type === "image/gif") {
+      if (file.size > MAX_GIF_BYTES) return reject(new Error("big"));
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("type"));
+      return reader.readAsDataURL(file);
+    }
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
@@ -81,7 +91,9 @@ function ProfileSection({ email, profile, onChange, onAuth }) {
       onChange(await setAvatar(dataUrl));
       bumpAvatars();
     } catch (e) {
-      if (e.message === "type") setError(t("errors.avatar_type")); else fail(e);
+      if (e.message === "type") setError(t("errors.avatar_type"));
+      else if (e.message === "big") setError(t("errors.avatar_gif_big"));
+      else fail(e);
     } finally {
       setBusy(null);
       if (fileRef.current) fileRef.current.value = "";

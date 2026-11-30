@@ -316,6 +316,7 @@ async function firstValidUser(env, tokens) {
 /* ---- Profiles (display name, signature, photo) ---- */
 
 const MAX_AVATAR_CHARS = 200_000; // a 256px JPEG data URL is ~20–40 KB
+const MAX_GIF_AVATAR_CHARS = 1_400_000; // animated GIFs are stored as uploaded: up to 1 MB
 // Names that could be used to pretend to be the site's staff.
 const STAFF_NAME_RE = /ranilix|admin|support|security|official|team|staff|צוות|מנהל|תמיכה|אבטחה|רשמי/i;
 const cleanName = (s) => String(s || "").replace(/[<>"\r\n\t]/g, "").replace(/\s+/g, " ").trim().slice(0, 60);
@@ -847,7 +848,7 @@ async function route(req, env, log) {
   const avatarMatch = path.match(/^\/api\/avatar\/([a-z0-9._-]{1,40})$/);
   if (avatarMatch && req.method === "GET") {
     const row = await env.DB.prepare("SELECT p.avatar FROM profiles p JOIN users u ON u.id = p.user_id WHERE u.username = ?").bind(avatarMatch[1]).first();
-    const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(row?.avatar || "");
+    const m = /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(row?.avatar || "");
     if (!m) return new Response("Not found", { status: 404, headers: { "Cache-Control": "public, max-age=300" } });
     const bytes = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
     return new Response(bytes, { headers: { "Content-Type": m[1], "Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff" } });
@@ -1010,8 +1011,10 @@ async function route(req, env, log) {
   }
   if (path === "/api/profile/avatar" && req.method === "PUT") {
     const { dataUrl } = await readJson(req);
-    if (typeof dataUrl !== "string" || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)) throw new HttpError(400, "Choose a JPG, PNG or WebP picture.", "avatar_type");
-    if (dataUrl.length > MAX_AVATAR_CHARS) throw new HttpError(400, "That picture is too big.", "avatar_big");
+    if (typeof dataUrl !== "string" || !/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)) throw new HttpError(400, "Choose a JPG, PNG, WebP or GIF picture.", "avatar_type");
+    const gif = dataUrl.startsWith("data:image/gif;");
+    if (dataUrl.length > (gif ? MAX_GIF_AVATAR_CHARS : MAX_AVATAR_CHARS)) throw new HttpError(400, "That picture is too big.", gif ? "avatar_gif_big" : "avatar_big");
+    if (gif && !atob(dataUrl.slice(dataUrl.indexOf(",") + 1, dataUrl.indexOf(",") + 9)).startsWith("GIF8")) throw new HttpError(400, "Choose a JPG, PNG, WebP or GIF picture.", "avatar_type");
     await upsertProfile(env, user.id, { avatar: dataUrl });
     log("accounts", "🖼️ תמונת פרופיל חדשה", { "כתובת": user.email });
     return json(await getProfile(env, user.id));
