@@ -118,7 +118,7 @@ const live = {
   // accountTokens: addresses already signed in on this browser, so the new one joins the same person (max 5 by default).
   signUp: ({ username, password }) => request("/api/signup", {
     method: "POST",
-    body: { username, password, lang: document.documentElement.lang || "en", accountTokens: getAccounts().map((a) => a.token).filter(Boolean), ref: readRef() },
+    body: { username, password, lang: document.documentElement.lang || "en", accountTokens: getAccounts().map((a) => a.token).filter(Boolean), ref: readRef(), deviceId: deviceId() },
   }),
   logIn: ({ email, password, remember }) => request("/api/login", { method: "POST", body: { email, password, remember } }),
   async logOut() { try { await request("/api/logout", { method: "POST", auth: true }); } catch { /* ignore */ } },
@@ -587,5 +587,17 @@ function readRef() {
   try {
     const v = JSON.parse(localStorage.getItem(REF_KEY) || "null");
     return v && Date.now() - v.at < 7 * 864e5 ? v.r : undefined;
+  } catch { return undefined; }
+}
+
+// A random id for this browser, sent only at sign-up so one person can't open endless accounts.
+function deviceId() {
+  try {
+    let id = localStorage.getItem("ranilix.device");
+    if (!id || !/^[a-z0-9]{16,64}$/.test(id)) {
+      id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+      localStorage.setItem("ranilix.device", id);
+    }
+    return id;
   } catch { return undefined; }
 }

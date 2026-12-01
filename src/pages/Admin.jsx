@@ -32,6 +32,7 @@ import {
   Search,
   Send,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   Trash2,
   UserCheck,
@@ -854,6 +855,94 @@ function DeleteModal({ user, onClose, onDone }) {
   );
 }
 
+/** Recent sign-ups grouped by where they came from, so a burst of duplicate accounts is easy to spot and remove. */
+function SignupsModal({ onClose, onDone }) {
+  const { t } = useI18n();
+  const f = useFormatters();
+  const errorText = useErrorText();
+  const sg = (k, vars) => t(`admin.signups.${k}`, vars);
+  const [hours, setHours] = useState(48);
+  const [data, setData] = useState(null);
+  const [sel, setSel] = useState(() => new Set());
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => { setData(null); adminApi.signups(hours).then(setData).catch((e) => setError(errorText(e))); }, [hours, errorText]);
+
+  // Accounts that share a browser, an IP or a VPN network with 2+ others in this window.
+  const groups = useMemo(() => {
+    const by = (key) => { const m = new Map(); for (const u of data?.users || []) { const k = key(u); if (k) m.set(k, [...(m.get(k) || []), u.id]); } return m; };
+    return { device: by((u) => u.device), ip: by((u) => u.ip), net: by((u) => (u.vpn ? u.network : "")) };
+  }, [data]);
+  const why = (u) => {
+    const r = [];
+    if (u.device && groups.device.get(u.device)?.length >= 3) r.push(sg("sameDevice", { n: groups.device.get(u.device).length }));
+    if (u.ip && groups.ip.get(u.ip)?.length >= 3) r.push(sg("sameIp", { n: groups.ip.get(u.ip).length }));
+    if (u.vpn) r.push(sg("vpn"));
+    return r;
+  };
+  const users = data?.users || [];
+  const suspicious = users.filter((u) => !u.admin && why(u).length);
+  const toggle = (id) => setSel((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const phrase = `delete ${sel.size}`;
+  const run = async () => {
+    setBusy(true); setError("");
+    try { const res = await adminApi.bulkDelete([...sel], confirm.trim()); onDone(res.deleted); }
+    catch (e) { setError(errorText(e)); setBusy(false); }
+  };
+
+  return (
+    <Modal wide tone="danger" title={sg("title")} onClose={onClose}
+      footer={<>
+        <Button variant="ghost" onClick={onClose}>{t("admin.users.cancel")}</Button>
+        <Button variant="danger" onClick={run} disabled={busy || !sel.size || confirm.trim().toLowerCase() !== phrase}>{busy && <Loader2 className="h-4 w-4 animate-spin" />}{sg("deleteN", { n: sel.size })}</Button>
+      </>}>
+      <p>{sg("desc")}</p>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {[24, 48, 168].map((h) => (
+          <button key={h} type="button" onClick={() => setHours(h)} className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${hours === h ? "border-brand-600 bg-brand-600 text-white" : "border-slate-200 text-slate-700"}`}>{sg(`h${h}`)}</button>
+        ))}
+        {data && <span className="text-xs text-slate-500">{sg("found", { n: users.length, s: suspicious.length })}</span>}
+        {suspicious.length > 0 && <button type="button" onClick={() => setSel(new Set(suspicious.map((u) => u.id)))} className="ms-auto rounded-full bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100">{sg("selectSuspicious", { n: suspicious.length })}</button>}
+        {sel.size > 0 && <button type="button" onClick={() => setSel(new Set())} className="rounded-full px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100">{sg("clear")}</button>}
+      </div>
+      {!data && !error ? <div className="py-10"><Spinner /></div> : (
+        <ul className="mt-3 max-h-[46vh] divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200">
+          {users.length === 0 && <li className="p-6 text-center text-slate-500">{sg("none")}</li>}
+          {users.map((u) => {
+            const reasons = why(u);
+            return (
+              <li key={u.id} className={reasons.length ? "bg-rose-50/40" : ""}>
+                <label className={`flex items-start gap-3 px-3 py-2.5 ${u.admin ? "opacity-50" : "cursor-pointer"}`}>
+                  <input type="checkbox" disabled={u.admin} checked={sel.has(u.id)} onChange={() => toggle(u.id)} className="mt-1 h-4 w-4 accent-rose-600" />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-x-2">
+                      <span dir="ltr" className="truncate font-semibold text-slate-900">{u.email}</span>
+                      <span className="text-xs text-slate-500">{f.dateTime(u.createdAt)}</span>
+                    </span>
+                    <span className="mt-0.5 block text-xs text-slate-500">
+                      {[u.country, u.network, u.ip && <bdi key="ip" dir="ltr">{u.ip}</bdi>, u.sent ? sg("sent", { n: u.sent }) : sg("neverSent")].filter(Boolean).reduce((a, x, i) => (i ? [...a, " · ", x] : [x]), [])}
+                    </span>
+                    {reasons.length > 0 && <span className="mt-1 flex flex-wrap gap-1">{reasons.map((r) => <span key={r} className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-700">{r}</span>)}</span>}
+                  </span>
+                </label>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {sel.size > 0 && (
+        <>
+          <label htmlFor="bulk-confirm" className="mt-4 block text-sm font-semibold text-slate-800">{sg("confirm", { phrase: <code dir="ltr" className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-900">{phrase}</code> })}</label>
+          <input id="bulk-confirm" dir="ltr" autoComplete="off" value={confirm} onChange={(e) => setConfirm(e.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-surface px-3 py-2.5 font-mono text-sm text-slate-900 focus:border-rose-400 focus:outline-none focus:ring-4 focus:ring-rose-200" />
+          <p className="mt-1.5 text-xs text-slate-500">{sg("final")}</p>
+        </>
+      )}
+      {error && <p role="alert" className="mt-3 text-rose-600">{error}</p>}
+    </Modal>
+  );
+}
+
 function userState(u) {
   if (u.admin) return "admin";
   if (u.suspended) return "suspended";
@@ -1070,6 +1159,10 @@ function UsersTab({ toast }) {
             <Search className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
             <input id="user-search" dir="ltr" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("admin.users.search")} aria-label={t("admin.users.search")} className="w-full bg-transparent py-2.5 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none rtl:text-right" />
           </label>
+          <button type="button" onClick={() => setDialog({ kind: "signups" })}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm font-semibold text-rose-700 hover:bg-rose-100">
+            <ShieldAlert className="h-4 w-4" /> {t("admin.signups.open")}
+          </button>
           <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label={v("sort")}
             className="rounded-xl border border-slate-300 bg-surface px-3 py-2.5 text-sm font-semibold text-slate-700 focus:border-brand-500 focus:outline-none">
             {Object.keys(USER_SORTS).map((k) => <option key={k} value={k}>{t(`admin.users.v2.sorts.${k}`)}</option>)}
@@ -1149,6 +1242,7 @@ function UsersTab({ toast }) {
       {dialog?.kind === "staff" && <StaffModal user={dialog.user} onClose={() => setDialog(null)} onDone={done(dialog.user.staff ? "admin.users.staffRemovedToast" : "admin.users.staffAddedToast", dialog.user)} />}
       {dialog?.kind === "linked" && <LinkedModal user={dialog.user} onClose={() => setDialog(null)} onPick={(email) => { setDialog(null); pickEmail(email); }} />}
       {dialog?.kind === "accounts" && <AccountsModal user={dialog.user} onClose={() => setDialog(null)} onDone={done("admin.users.accountsDone", dialog.user)} />}
+      {dialog?.kind === "signups" && <SignupsModal onClose={() => setDialog(null)} onDone={(n) => { setDialog(null); toast(t("admin.signups.deletedToast", { n })); load(q); }} />}
       {dialog?.kind === "delete" && <DeleteModal user={dialog.user} onClose={() => setDialog(null)} onDone={done("admin.users.deletedToast", dialog.user)} />}
     </div>
   );

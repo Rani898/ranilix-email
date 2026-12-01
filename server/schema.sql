@@ -533,3 +533,15 @@ CREATE TABLE IF NOT EXISTS discord_tags (
   wearing    INTEGER NOT NULL DEFAULT 0,
   checked_at INTEGER NOT NULL
 );
+-- Where each new account was created from (for spotting mass sign-ups). One row per user, written at sign-up.
+CREATE TABLE IF NOT EXISTS signup_meta (
+  user_id     INTEGER PRIMARY KEY,
+  ip          TEXT,
+  country     TEXT,
+  network     TEXT,
+  device_id   TEXT,
+  user_agent  TEXT,
+  flagged     TEXT,
+  created_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_signup_meta_time ON signup_meta(created_at);

@@ -15,6 +15,7 @@ import { getSkin, skinPublicRoute, skinRoute } from "./skin.js";
 import { aiRoute } from "./ai.js";
 import { advisorRoute } from "./advisor.js";
 import { wrappedRoute } from "./wrapped.js";
+import { abuseAdminRoute, recordSignup, signupGuard } from "./abuse.js";
 import { inviteInfo, promoFooter, promoFooterOn, recordReferral, setPromoFooter } from "./growth.js";
 import { monthlySummaries, noteReceipt, receiptsRoute } from "./money.js";
 import { calendarRoute } from "./calendar.js";
@@ -748,7 +749,7 @@ async function route(req, env, log) {
   }
 
   if (path === "/api/signup" && req.method === "POST") {
-    const { username, password, lang, accountTokens, ref } = await readJson(req);
+    const { username, password, lang, accountTokens, ref, deviceId } = await readJson(req);
     const u = String(username || "").toLowerCase();
     const uErr = validateUsername(u);
     if (uErr) throw new HttpError(400, uErr);
@@ -761,7 +762,7 @@ async function route(req, env, log) {
     if (pErr) throw new HttpError(400, pErr);
     if (!(await getSettings(env)).signupsOpen) throw new HttpError(403, "New sign-ups are paused right now.", "signups_closed");
     try { await rateLimit(env, `signup:${ip}`, 5, 3600 * 1000); }
-    catch (e) { log("security", "⏳ יותר מדי הרשמות מאותה כתובת IP", { "מדינה": country }); throw e; }
+    catch (e) { log("security", "⏳ יותר מדי הרשמות מאותה כתובת IP", { "מדינה": country, "רשת": String(req.cf?.asOrganization || "") }); throw e; }
 
     // Creating another address from a browser that's already signed in: it joins that person's group.
     const existing = await firstValidUser(env, accountTokens);
@@ -775,6 +776,7 @@ async function route(req, env, log) {
       }
     }
 
+    const guard = await signupGuard(env, req, { rateLimit, log, country, deviceId, joiningGroup: !!ownerId });
     const salt = randomHex(16);
     const hash = await hashPassword(password, salt);
     let userId;
@@ -785,6 +787,7 @@ async function route(req, env, log) {
     } catch {
       throw new HttpError(409, "Sorry, that name is taken. Try another.", "name_taken");
     }
+    await recordSignup(env, userId, { ...guard, ip, country, userAgent: req.headers.get("User-Agent") }).catch(() => {});
     if (ownerId) await env.DB.prepare("INSERT OR REPLACE INTO account_owners (user_id, owner_id) VALUES (?, ?)").bind(userId, ownerId).run();
     const email = `${u}@${env.MAIL_DOMAIN}`;
     const welcome = (WELCOME[lang] || WELCOME.en)(email);
@@ -793,7 +796,7 @@ async function route(req, env, log) {
     // Invites count only for brand-new people, not for someone opening another address of their own.
     const invitedBy = !ownerId && ref ? await recordReferral(env, userId, ref).catch(() => null) : null;
     const token = await createSession(env, userId, true, req);
-    log("signups", "🆕 משתמש חדש", { "כתובת": email, "מדינה": country, "כתובת נוספת של": creator ? `${creator.username}@${env.MAIL_DOMAIN}` : "", "הוזמן על ידי": invitedBy ? `${invitedBy}@${env.MAIL_DOMAIN}` : "" });
+    log("signups", "🆕 משתמש חדש", { "כתובת": email, "מדינה": country, "רשת": guard.network + (guard.hosting ? " (VPN/שרת)" : ""), "כתובת נוספת של": creator ? `${creator.username}@${env.MAIL_DOMAIN}` : "", "הוזמן על ידי": invitedBy ? `${invitedBy}@${env.MAIL_DOMAIN}` : "" });
     return json({ token, email }, 201);
   }
 
@@ -1102,6 +1105,8 @@ async function route(req, env, log) {
       log("security", "🕵️ משתמש רגיל ניסה לגשת לפאנל הניהול", { "כתובת": user.email, "נתיב": path, "מדינה": country });
       throw new HttpError(404, "Not found.", "not_found"); // don't reveal the panel exists
     }
+    const abuse = await abuseAdminRoute(req, env, path, url, user, { json, HttpError, isAdmin, deleteUserCompletely, log });
+    if (abuse) return abuse;
     return adminRoute(req, env, user, path, url, log);
   }
 

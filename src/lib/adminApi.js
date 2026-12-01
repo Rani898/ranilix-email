@@ -20,6 +20,8 @@ const live = {
   setDriveQuota: (id, quotaMb) => request(`/api/admin/users/${id}/drive`, { method: "PUT", body: { quotaMb }, auth: true }),
   setTempAccess: (id, allowed) => request(`/api/admin/users/${id}/temp`, { method: "PUT", body: { allowed }, auth: true }),
   deleteUser: (id, confirm) => request(`/api/admin/users/${id}`, { method: "DELETE", body: { confirm }, auth: true }),
+  signups: (hours = 48) => request(`/api/admin/signups?hours=${hours}`, { auth: true }),
+  bulkDelete: (ids, confirm) => request("/api/admin/users/bulk-delete", { method: "POST", body: { ids, confirm }, auth: true }),
   broadcasts: () => request("/api/admin/broadcasts", { auth: true }),
   discord: () => request("/api/admin/discord", { auth: true }),
   discordRegister: () => request("/api/admin/discord/register", { method: "POST", auth: true }),
@@ -154,6 +156,14 @@ const demo = {
     s.users = s.users.filter((x) => x.id !== id);
     save(s);
   },
+  async signups(hours = 48) {
+    await delay(200);
+    const now = Date.now();
+    const mk = (i, name, net, country, dev, vpn) => ({ id: 9000 + i, username: name, email: `${name}@${BRAND.domain}`, createdAt: now - i * 7 * 60000, ip: vpn ? `185.${100 + i}.12.${i}` : "79.180.4.22", country, network: net, device: dev, userAgent: "Mozilla/5.0 (Windows NT 10.0) Chrome/131", vpn, sent: 0, lastSeen: now - i * 6 * 60000, ownerId: null, admin: false });
+    const fake = Array.from({ length: 8 }, (_, i) => mk(i + 1, `user${4810 + i}`, i % 2 ? "M247 Europe SRL" : "Datacamp Limited", ["AT", "AE", "ES", "SG"][i % 4], "a1b2c3d4e5f60718", true));
+    return { hours, users: [...fake, mk(20, "dana.levi", "Bezeq International", "IL", "ffee001122334455", false)].filter((u) => u.createdAt > now - hours * 3600000) };
+  },
+  async bulkDelete(ids, confirm) { await delay(300); if (confirm !== `delete ${ids.length}`) throw new ApiError("", "confirm_mismatch"); return { ok: true, deleted: ids.length }; },
   async broadcasts() { await delay(150); return { broadcasts: load().broadcasts }; },
   async discord() { await delay(150); return { appId: "", hasPublicKey: false, hasToken: false, linked: false, channels: {}, inviteUrl: "" }; },
   async discordRegister() { await delay(300); throw new ApiError("", "discord_no_token"); },
