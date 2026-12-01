@@ -749,7 +749,7 @@ async function route(req, env, log) {
   }
 
   if (path === "/api/signup" && req.method === "POST") {
-    const { username, password, lang, accountTokens, ref, deviceId } = await readJson(req);
+    const { username, password, lang, accountTokens, ref, deviceId, fingerprint, timeZone } = await readJson(req);
     const u = String(username || "").toLowerCase();
     const uErr = validateUsername(u);
     if (uErr) throw new HttpError(400, uErr);
@@ -776,7 +776,7 @@ async function route(req, env, log) {
       }
     }
 
-    const guard = await signupGuard(env, req, { rateLimit, log, country, deviceId, joiningGroup: !!ownerId });
+    const guard = await signupGuard(env, req, { rateLimit, log, country, deviceId, fingerprint, timeZone, joiningGroup: !!ownerId });
     const salt = randomHex(16);
     const hash = await hashPassword(password, salt);
     let userId;

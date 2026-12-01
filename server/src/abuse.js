@@ -14,20 +14,43 @@ const HOSTING_RE = /m247|datacamp|cdn77|hetzner|\bovh|digitalocean|amazon|aws|go
 export const isHostingNetwork = (network) => !!network && HOSTING_RE.test(network);
 const cleanDevice = (d) => (typeof d === "string" && /^[a-z0-9]{16,64}$/i.test(d) ? d.toLowerCase() : "");
 
+// Offset of a time zone right now, in minutes (null if the name is unknown).
+function tzOffset(tz) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour12: false, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date());
+    const g = (t) => Number(parts.find((p) => p.type === t)?.value);
+    const asUtc = Date.UTC(g("year"), g("month") - 1, g("day"), g("hour") % 24, g("minute"));
+    return Math.round((asUtc - Date.now()) / 60000);
+  } catch { return null; }
+}
+
 /** Throws 429 (rate_limited) when a sign-up looks like mass creation. Returns facts to store after sign-up. */
-export async function signupGuard(env, req, { rateLimit, log, country, deviceId, joiningGroup }) {
+export async function signupGuard(env, req, { rateLimit, log, country, deviceId, fingerprint, timeZone, joiningGroup }) {
   const network = String(req.cf?.asOrganization || "").slice(0, 80);
   const device = cleanDevice(deviceId);
+  const fp = cleanDevice(fingerprint);
   const hosting = isHostingNetwork(network);
-  const stop = (why) => (e) => { log("security", "🛑 נחסמה הרשמה חשודה", { "סיבה": why, "מדינה": country, "רשת": network || "?" }); throw e; };
-  // Someone already signed in who adds another address of their own is limited by the per-person address cap instead.
-  if (device && !joiningGroup) await rateLimit(env, `signupdev:${device}`, 3, DAY).catch(stop("יותר מ-3 חשבונות מאותו דפדפן היום"));
-  if (hosting) {
-    await rateLimit(env, "signup:vpn:h", 3, HOUR).catch(stop("הרבה הרשמות דרך VPN/שרתים בשעה האחרונה"));
-    await rateLimit(env, "signup:vpn:d", 10, DAY).catch(stop("הרבה הרשמות דרך VPN/שרתים היום"));
+  // A VPN changes the IP's country but not the computer's clock: if the browser's time zone doesn't match
+  // the IP's, the visitor is very likely behind a VPN. No time zone at all = not a normal browser.
+  const ipTz = req.cf?.timezone;
+  const a = timeZone ? tzOffset(String(timeZone).slice(0, 64)) : null;
+  const b = ipTz ? tzOffset(ipTz) : null;
+  const tzMismatch = !timeZone || (a != null && b != null && Math.abs(a - b) >= 60);
+  const suspect = hosting || tzMismatch || !device;
+  const stop = (why) => (e) => { log("security", "🛑 נחסמה הרשמה חשודה", { "סיבה": why, "מדינה": country, "רשת": network || "?", "אזור זמן בדפדפן": timeZone || "—" }); throw e; };
+  if (!joiningGroup) {
+    // Someone already signed in who adds another address of their own is limited by the per-person address cap instead.
+    if (device) await rateLimit(env, `signupdev:${device}`, 3, DAY).catch(stop("יותר מ-3 חשבונות מאותו דפדפן היום"));
+    // Same computer even in incognito / after clearing data (screen, time zone, language, hardware…).
+    if (fp) await rateLimit(env, `signupfp:${fp}`, 3, DAY).catch(stop("יותר מ-3 חשבונות מאותו מחשב היום"));
+  }
+  if (network) await rateLimit(env, `signupnet:${network.toLowerCase()}`, 4, HOUR).catch(stop("הרבה הרשמות מאותה רשת בשעה האחרונה"));
+  if (suspect) {
+    await rateLimit(env, "signup:suspect:h", 2, HOUR).catch(stop(hosting ? "הרשמה דרך VPN/שרת" : tzMismatch ? "אזור הזמן בדפדפן לא תואם למדינה (כנראה VPN)" : "הרשמה בלי דפדפן רגיל"));
+    await rateLimit(env, "signup:suspect:d", 5, DAY).catch(stop("הרבה הרשמות חשודות היום"));
   }
   await rateLimit(env, "signup:all", 40, HOUR).catch(stop("יותר מ-40 הרשמות באתר בשעה האחרונה"));
-  return { network, device, hosting };
+  return { network, device, hosting: suspect };
 }
 
 export async function recordSignup(env, userId, { ip, country, network, device, hosting, userAgent }) {

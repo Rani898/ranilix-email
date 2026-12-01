@@ -116,9 +116,9 @@ const live = {
     return available;
   },
   // accountTokens: addresses already signed in on this browser, so the new one joins the same person (max 5 by default).
-  signUp: ({ username, password }) => request("/api/signup", {
+  signUp: async ({ username, password }) => request("/api/signup", {
     method: "POST",
-    body: { username, password, lang: document.documentElement.lang || "en", accountTokens: getAccounts().map((a) => a.token).filter(Boolean), ref: readRef(), deviceId: deviceId() },
+    body: { username, password, lang: document.documentElement.lang || "en", accountTokens: getAccounts().map((a) => a.token).filter(Boolean), ref: readRef(), deviceId: deviceId(), fingerprint: await fingerprint(), timeZone: browserTimeZone() },
   }),
   logIn: ({ email, password, remember }) => request("/api/login", { method: "POST", body: { email, password, remember } }),
   async logOut() { try { await request("/api/logout", { method: "POST", auth: true }); } catch { /* ignore */ } },
@@ -599,5 +599,17 @@ function deviceId() {
       localStorage.setItem("ranilix.device", id);
     }
     return id;
+  } catch { return undefined; }
+}
+
+const browserTimeZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return undefined; } };
+
+// Stable for one computer + browser even in incognito, so a single person can't open endless accounts.
+async function fingerprint() {
+  try {
+    const n = navigator, sc = window.screen;
+    const raw = [n.userAgent, n.language, (n.languages || []).join(","), n.platform, n.hardwareConcurrency, n.deviceMemory, sc.width, sc.height, sc.colorDepth, window.devicePixelRatio, browserTimeZone(), new Date().getTimezoneOffset()].join("|");
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
+    return Array.from(new Uint8Array(buf).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
   } catch { return undefined; }
 }
