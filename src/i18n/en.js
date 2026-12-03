@@ -318,6 +318,8 @@ export default {
     of: "of",
     almostFull: "Your drive is almost full. Delete files or ask for more space in the help window.",
     upload: "Upload files",
+    takePhoto: "Take photo",
+    photoName: "photo",
     newFolder: "New folder",
     search: "Search this folder",
     path: "Location",

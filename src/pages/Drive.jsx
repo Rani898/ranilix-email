@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import {
-  ArrowLeft, Check, Play, LayoutGrid, List, MoreHorizontal, MoreVertical, Square, CheckSquare, ChevronLeft, CloudUpload, Copy, Download, ExternalLink, Eye, FileAudio,
+  ArrowLeft, Camera, Check, Play, LayoutGrid, List, MoreHorizontal, MoreVertical, Square, CheckSquare, ChevronLeft, CloudUpload, Copy, Download, ExternalLink, Eye, FileAudio,
   Ban, Folder, FolderInput, FolderPlus, HardDrive, Image as ImageIcon, ImageOff, Link2, Loader2, Lock, Monitor, Inbox as InboxIcon, Pencil, RefreshCw, Search, Smartphone, Tablet, Trash2, Users, X,
 } from "lucide-react";
 import { API_URL, BRAND, DEMO_MODE } from "../config.js";
@@ -497,6 +497,7 @@ function Drive({ email }) {
   const setView = (v) => { setViewState(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* ignore */ } };
   const [toast, setToast] = useState("");
   const fileInput = useRef(null);
+  const cameraInput = useRef(null);
   const dragDepth = useRef(0);
 
   const onAuth = useCallback(() => { endSession(email); navigate("/login", { replace: true }); }, [email, navigate]);
@@ -569,6 +570,16 @@ function Drive({ email }) {
     const list = [...(files || [])];
     if (!list.length) return;
     setCourt({ files: list, id: Date.now() });
+  };
+  // Photo straight from the phone camera: give it a readable name (iPhone calls every shot "image.jpg") and upload it right away.
+  const onCameraPhoto = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const d = new Date(), z = (n) => String(n).padStart(2, "0");
+    const ext = (file.type.split("/")[1] || "jpg").replace("jpeg", "jpg").replace(/[^a-z0-9]/g, "") || "jpg";
+    const name = `${t("drive.photoName")}-${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.${ext}`;
+    uploadFiles([new File([file], name, { type: file.type || "image/jpeg", lastModified: d.getTime() })]);
   };
   const shootUpload = (file) => { let key = null; uploadFiles([file], (keys) => { key = keys[0]; }); return key; };
 
@@ -664,6 +675,11 @@ function Drive({ email }) {
             <Button variant="ghost" onClick={() => setDialog({ kind: "folder" })} disabled={!data}><FolderPlus className="h-4 w-4" /> {t("drive.newFolder")}</Button>
             <Button onClick={() => fileInput.current?.click()} disabled={!data}><CloudUpload className="h-4 w-4" /> {t("drive.upload")}</Button>
             <input ref={fileInput} type="file" multiple hidden onChange={(e) => { openUpload(e.target.files); e.target.value = ""; }} />
+            {/* Phones and tablets only: opens the camera directly. */}
+            <span className="hidden [@media(pointer:coarse)]:contents">
+              <Button variant="ghost" onClick={() => cameraInput.current?.click()} disabled={!data}><Camera className="h-4 w-4" /> {t("drive.takePhoto")}</Button>
+            </span>
+            <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={onCameraPhoto} />
           </div>
         </div>
 

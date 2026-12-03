@@ -318,6 +318,8 @@ export default {
     of: "מתוך",
     almostFull: "הדרייב כמעט מלא. מחקו קבצים או בקשו עוד מקום דרך חלון העזרה.",
     upload: "העלאת קבצים",
+    takePhoto: "צילום",
+    photoName: "צילום",
     newFolder: "תיקייה חדשה",
     search: "חיפוש בתיקייה",
     path: "מיקום",
