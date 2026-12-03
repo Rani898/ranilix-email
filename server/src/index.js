@@ -133,7 +133,7 @@ function corsHeaders(req, env) {
   const allowed = (env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
   const h = {
     "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Support-Key",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Support-Key, X-Drive-Unlock",
     "Access-Control-Expose-Headers": "Content-Disposition, Content-Range, Accept-Ranges",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin",

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft, Camera, Check, Play, LayoutGrid, List, MoreHorizontal, MoreVertical, Square, CheckSquare, ChevronLeft, CloudUpload, Copy, Download, ExternalLink, Eye, FileAudio,
-  Ban, Folder, FolderInput, FolderPlus, HardDrive, Image as ImageIcon, ImageOff, Link2, Loader2, Lock, Monitor, Inbox as InboxIcon, Pencil, RefreshCw, Search, Smartphone, Tablet, Trash2, Users, X,
+  Ban, Folder, FolderInput, FolderPlus, HardDrive, Image as ImageIcon, ImageOff, Link2, Loader2, Lock, LockOpen, Monitor, Inbox as InboxIcon, Pencil, RefreshCw, Search, Smartphone, Tablet, Trash2, Users, X,
 } from "lucide-react";
 import { API_URL, BRAND, DEMO_MODE } from "../config.js";
 import Preferences from "../components/Preferences.jsx";
@@ -14,7 +14,7 @@ import { formatBytes } from "../lib/validation.js";
 import { previewKind, typeOf } from "../lib/fileTypes.js";
 import { useVideoThumb } from "../lib/videoThumbs.js";
 import {
-  AuthError, driveCreateFolder, driveDelete, driveDownload, driveFolders, driveLink, driveLinks, driveList, driveMove, driveRemoveCover, driveRename, driveSetCover, driveShare, driveShareBlock, driveShareBlocks, driveShareReset, driveShareDecide, driveShareMode, driveShareRequests, driveShareUnblock, driveShareUrl, driveShareVisits, driveUpload,
+  AuthError, driveCreateFolder, driveLock, driveUnlock, driveRemoveLock, forgetUnlock, isUnlocked, driveDelete, driveDownload, driveFolders, driveLink, driveLinks, driveList, driveMove, driveRemoveCover, driveRename, driveSetCover, driveShare, driveShareBlock, driveShareBlocks, driveShareReset, driveShareDecide, driveShareMode, driveShareRequests, driveShareUnblock, driveShareUrl, driveShareVisits, driveUpload,
 } from "../lib/api.js";
 
 /** A folder cover can be a server path (prefix the API host) or, in demo mode, a data URL. */
@@ -78,6 +78,49 @@ function NameDialog({ title, initial = "", action, onSubmit, onClose }) {
         <label htmlFor="drive-name" className="block text-sm font-semibold text-slate-800">{t("drive.name")}</label>
         <input id="drive-name" ref={ref} dir="auto" value={name} maxLength={120} onChange={(e) => setName(e.target.value)}
           className="mt-1.5 w-full rounded-xl border border-slate-300 bg-surface px-3 py-2.5 text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100" />
+      </form>
+      {error && <p role="alert" className="mt-3 text-sm text-rose-600">{error}</p>}
+    </Modal>
+  );
+}
+
+/** Folder password: set it (with confirmation), open the folder, or remove the lock. */
+function LockDialog({ mode, name, onSubmit, onClose }) {
+  const { t } = useI18n();
+  const errorText = useErrorText();
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const setting = mode === "set";
+  const ok = pw.length >= (setting ? 4 : 1) && (!setting || pw === pw2);
+  const run = async (e) => {
+    e?.preventDefault();
+    if (!ok) { if (setting && pw !== pw2) setError(t("drive.lock.mismatch")); return; }
+    setBusy(true); setError("");
+    try { await onSubmit(pw); } catch (err) { setError(errorText(err)); setBusy(false); }
+  };
+  const field = "mt-1.5 w-full rounded-xl border border-slate-300 bg-surface px-3 py-2.5 text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100";
+  return (
+    <Modal title={t(`drive.lock.${mode}Title`)} onClose={onClose}
+      footer={<><Button variant="ghost" onClick={onClose}>{t("drive.cancel")}</Button><Button variant={mode === "remove" ? "danger" : undefined} onClick={run} disabled={busy || !ok}>{busy && <Loader2 className="h-4 w-4 animate-spin" />}{t(`drive.lock.${mode}Action`)}</Button></>}>
+      <div className="flex items-start gap-3">
+        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-amber-50 text-amber-700"><Lock className="h-5 w-5" /></span>
+        <p>{t(`drive.lock.${mode}Desc`, { name: <bdi key="n" className="font-semibold">{name}</bdi> })}</p>
+      </div>
+      <form onSubmit={run} className="mt-4 space-y-3">
+        <div>
+          <label htmlFor="lock-pw" className="block text-sm font-semibold text-slate-800">{t("drive.lock.password")}</label>
+          <input id="lock-pw" type="password" autoFocus autoComplete={setting ? "new-password" : "current-password"} value={pw} onChange={(e) => setPw(e.target.value)} className={field} />
+        </div>
+        {setting && (
+          <div>
+            <label htmlFor="lock-pw2" className="block text-sm font-semibold text-slate-800">{t("drive.lock.again")}</label>
+            <input id="lock-pw2" type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} className={field} />
+            <p className="mt-1.5 text-xs text-slate-500">{t("drive.lock.hint")}</p>
+          </div>
+        )}
+        <button type="submit" hidden />
       </form>
       {error && <p role="alert" className="mt-3 text-sm text-rose-600">{error}</p>}
     </Modal>
@@ -510,7 +553,12 @@ function Drive({ email }) {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [uploading]);
-  const handle = useCallback((e) => { if (e instanceof AuthError) onAuth(); else setError(errorText(e)); }, [onAuth, errorText]);
+  const handle = useCallback((e) => {
+    if (e instanceof AuthError) return onAuth();
+    // A locked folder (this one or one above it): ask for its password instead of showing an error.
+    if (e?.code === "drive_locked") return setDialog({ kind: "unlock", item: { id: e.params?.folder, name: e.params?.name } });
+    setError(errorText(e));
+  }, [onAuth, errorText]);
 
   const load = useCallback(async () => {
     try { setData(await driveList(folder)); setError(""); } catch (e) { handle(e); }
@@ -572,14 +620,21 @@ function Drive({ email }) {
     setCourt({ files: list, id: Date.now() });
   };
   // Photo straight from the phone camera: give it a readable name (iPhone calls every shot "image.jpg") and upload it right away.
-  const onCameraPhoto = (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = "";
+  const onCameraPhoto = async (e) => {
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
+    // iPhone Safari: a camera photo becomes unreadable once the input is cleared, and the upload then fails as
+    // "can't reach the server". Copy the bytes into memory first, then clear the input.
+    let bytes;
+    try { bytes = await file.arrayBuffer(); } catch { bytes = null; }
+    input.value = "";
+    if (!bytes) { setError(t("drive.photoFailed")); return; }
     const d = new Date(), z = (n) => String(n).padStart(2, "0");
-    const ext = (file.type.split("/")[1] || "jpg").replace("jpeg", "jpg").replace(/[^a-z0-9]/g, "") || "jpg";
+    const type = file.type || "image/jpeg";
+    const ext = (type.split("/")[1] || "jpg").replace("jpeg", "jpg").replace(/[^a-z0-9]/g, "") || "jpg";
     const name = `${t("drive.photoName")}-${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.${ext}`;
-    uploadFiles([new File([file], name, { type: file.type || "image/jpeg", lastModified: d.getTime() })]);
+    uploadFiles([new File([bytes], name, { type, lastModified: d.getTime() })]);
   };
   const shootUpload = (file) => { let key = null; uploadFiles([file], (keys) => { key = keys[0]; }); return key; };
 
@@ -635,6 +690,11 @@ function Drive({ email }) {
     ...(item.folder ? [
       { label: item.cover ? t("drive.changeCover") : t("drive.setCover"), icon: ImageIcon, onClick: () => pickCover(item.id) },
       ...(item.cover ? [{ label: t("drive.removeCover"), icon: ImageOff, onClick: () => removeCover(item.id) }] : []),
+      ...(!item.locked ? [{ label: t("drive.lock.set"), icon: Lock, onClick: () => setDialog({ kind: "lockSet", item }) }]
+        : [
+          ...(isUnlocked(item.id) ? [{ label: t("drive.lock.now"), icon: Lock, onClick: () => { forgetUnlock(item.id); setToast(t("drive.lock.lockedToast")); load(); } }] : []),
+          { label: t("drive.lock.remove"), icon: LockOpen, onClick: () => setDialog({ kind: "lockRemove", item }) },
+        ]),
     ] : []),
     { label: t("drive.share"), icon: Link2, onClick: () => setDialog({ kind: "share", item }) },
     { label: t("drive.rename"), icon: Pencil, onClick: () => setDialog({ kind: "rename", item }) },
@@ -763,6 +823,7 @@ function Drive({ email }) {
                         <span className="flex items-center gap-2 text-xs text-slate-500">
                           {item.folder ? t("drive.folder") : <bdi dir="ltr">{formatBytes(item.size)}</bdi>}
                           <span aria-hidden="true">·</span>{dateFmt(item.updatedAt)}
+                          {item.locked && <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700"><Lock className="h-3 w-3" /> {t("drive.lock.chip")}</span>}
                           {item.shared && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-700"><Link2 className="h-3 w-3" /> {t("drive.sharedChip")}{item.downloads > 0 && <> · {t("drive.downloadsShort", { n: item.downloads })}</>}</span>}
                           {item.shared && item.viewOnly && <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-600"><Lock className="h-3 w-3" /> {t("drive.viewOnlyChip")}</span>}
                           {item.requests > 0 && <button type="button" onClick={() => setDialog({ kind: "share", item })} className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-1.5 py-0.5 font-semibold text-amber-800 hover:bg-amber-200"><InboxIcon className="h-3 w-3" /> {t("drive.requestsChip", { n: item.requests })}</button>}
@@ -838,6 +899,18 @@ function Drive({ email }) {
         </div>
       )}
 
+      {dialog?.kind === "lockSet" && (
+        <LockDialog mode="set" name={dialog.item.name} onClose={close}
+          onSubmit={async (pw) => { await driveLock(dialog.item.id, pw); after(t("drive.lock.setToast")); }} />
+      )}
+      {dialog?.kind === "lockRemove" && (
+        <LockDialog mode="remove" name={dialog.item.name} onClose={close}
+          onSubmit={async (pw) => { await driveRemoveLock(dialog.item.id, pw); after(t("drive.lock.removedToast")); }} />
+      )}
+      {dialog?.kind === "unlock" && (
+        <LockDialog mode="open" name={dialog.item.name} onClose={() => { close(); if (!data) openFolder(null); }}
+          onSubmit={async (pw) => { await driveUnlock(dialog.item.id, pw); after(); }} />
+      )}
       {dialog?.kind === "folder" && (
         <NameDialog title={t("drive.newFolder")} action={t("drive.create")} onClose={close}
           onSubmit={async (name) => { await driveCreateFolder(name, folder); after(); }} />

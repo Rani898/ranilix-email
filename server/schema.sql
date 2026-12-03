@@ -545,3 +545,17 @@ CREATE TABLE IF NOT EXISTS signup_meta (
   created_at  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_signup_meta_time ON signup_meta(created_at);
+-- Drive folders locked with their own password (PBKDF2 hash). Opening one gives a short unlock token.
+CREATE TABLE IF NOT EXISTS drive_folder_locks (
+  folder_id   INTEGER PRIMARY KEY,
+  user_id     INTEGER NOT NULL,
+  salt        TEXT NOT NULL,
+  hash        TEXT NOT NULL,
+  created_at  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS drive_unlocks (
+  token       TEXT PRIMARY KEY,
+  user_id     INTEGER NOT NULL,
+  folder_id   INTEGER NOT NULL,
+  expires_at  INTEGER NOT NULL
+);

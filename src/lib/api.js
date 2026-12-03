@@ -36,6 +36,7 @@ export async function request(path, { method = "GET", body, form, auth = false, 
   const headers = { ...extra };
   if (body) headers["Content-Type"] = "application/json";
   if (auth) headers.Authorization = `Bearer ${getSession()?.token || ""}`;
+  if (auth && path.startsWith("/api/drive")) { const u = unlockHeader(); if (u) headers["X-Drive-Unlock"] = u; }
   let res;
   try {
     res = await fetch(API_URL + path, { method, headers, body: form || (body ? JSON.stringify(body) : undefined) });
@@ -367,6 +368,12 @@ demo.tempExtend = async (address, hours) => {
 demo.tempDelete = async (address) => { demoWrite("temp", demoTemps().filter((x) => x.address !== address)); return { ok: true }; };
 
 // Drive
+live.driveLock = (id, password) => request(`/api/drive/${id}/lock`, { method: "POST", body: { password }, auth: true });
+live.driveRemoveLock = async (id, password) => { const r = await request(`/api/drive/${id}/lock`, { method: "DELETE", body: { password }, auth: true }); forgetUnlock(id); return r; };
+live.driveUnlock = async (id, password) => { const r = await request(`/api/drive/${id}/unlock`, { method: "POST", body: { password }, auth: true }); saveUnlock(id, r.token, r.expiresAt); return r; };
+demo.driveLock = async (id, password) => { if (String(password || "").length < 4) throw new ApiError("", "drive_lock_short"); const d = demoDrive(); const it = d.items.find((i) => i.id === id); if (it) { it.locked = true; it.lockPw = password; demoDriveSave(d); } return { ok: true }; };
+demo.driveRemoveLock = async (id, password) => { const d = demoDrive(); const it = d.items.find((i) => i.id === id); if (it?.lockPw !== password) throw new ApiError("", "drive_lock_wrong"); it.locked = false; delete it.lockPw; demoDriveSave(d); forgetUnlock(id); return { ok: true }; };
+demo.driveUnlock = async (id, password) => { const it = demoDrive().items.find((i) => i.id === id); if (it?.lockPw !== password) throw new ApiError("", "drive_lock_wrong"); saveUnlock(id, `demo${id}`.padEnd(40, "0"), Date.now() + 30 * 60000); return { ok: true }; };
 live.driveList = (folder) => request(`/api/drive${folder ? `?folder=${encodeURIComponent(folder)}` : ""}`, { auth: true });
 live.driveFolders = () => request("/api/drive/folders", { auth: true });
 live.driveCreateFolder = (name, parent) => request("/api/drive/folder", { method: "POST", body: { name, parent }, auth: true });
@@ -405,6 +412,7 @@ function xhrSend(method, path, body, contentType, onProgress) {
     const xhr = new XMLHttpRequest();
     xhr.open(method, `${API_URL}${path}`);
     xhr.setRequestHeader("Authorization", `Bearer ${getSession()?.token || ""}`);
+    if (unlockHeader()) xhr.setRequestHeader("X-Drive-Unlock", unlockHeader());
     if (contentType) xhr.setRequestHeader("Content-Type", contentType);
     xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(e.loaded); };
     xhr.onerror = () => reject(new ApiError("Can't reach the server.", "network"));
@@ -470,6 +478,7 @@ live.driveUploadOne = (file, parent, onProgress) => new Promise((resolve, reject
   if (parent) q.set("parent", parent);
   xhr.open("POST", `${API_URL}/api/drive/upload?${q}`);
   xhr.setRequestHeader("Authorization", `Bearer ${getSession()?.token || ""}`);
+  if (unlockHeader()) xhr.setRequestHeader("X-Drive-Unlock", unlockHeader());
   xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
   xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(e.loaded / e.total); };
   xhr.onerror = () => reject(new ApiError("Can't reach the server.", "network"));
@@ -488,9 +497,12 @@ const DEMO_DRIVE_MAX = 1024 * 1024;
 const demoDrive = () => demoRead("drive", { seq: 1, items: [] });
 const demoDriveSave = (d) => demoWrite("drive", d);
 const demoUsage = (d) => ({ used: d.items.filter((i) => !i.folder).reduce((s2, i) => s2 + i.size, 0), quota: 5 * 1024 * 1024, maxFile: DEMO_DRIVE_MAX, backend: "demo" });
-const demoPub = ({ data, parent, ...i }) => i;
+const demoPub = ({ data, parent, lockPw, ...i }) => i;
 demo.driveList = async (folder = null) => {
   const d = demoDrive();
+  for (let f = d.items.find((i) => i.id === folder); f; f = d.items.find((i) => i.id === f.parent)) {
+    if (f.locked && !isUnlocked(f.id)) throw new ApiError("", "drive_locked", { folder: f.id, name: f.name });
+  }
   const path = [];
   for (let f = d.items.find((i) => i.id === folder); f; f = d.items.find((i) => i.id === f.parent)) path.unshift({ id: f.id, name: f.name });
   const items = d.items.filter((i) => (i.parent || null) === (folder || null))
@@ -571,7 +583,7 @@ export const {
   pushKey, pushSubscribe, pushUnsubscribe,
   supportInfo, supportThreads, supportThread, supportStart, supportSend, supportRate,
   getAutoReply, saveAutoReply, tempList, tempCreate, tempExtend, tempDelete,
-  driveList, driveFolders, driveCreateFolder, driveRename, driveMove, driveDelete, driveShare, driveShareReset, driveSaveAttachment, driveSetCover, driveRemoveCover,
+  driveList, driveFolders, driveCreateFolder, driveLock, driveUnlock, driveRemoveLock, driveRename, driveMove, driveDelete, driveShare, driveShareReset, driveSaveAttachment, driveSetCover, driveRemoveCover,
   driveDownload, driveShareUrl, driveUpload, driveLink, driveLinks, sharedInfo, sharedFileUrl, sharedFetch, sharedList, sharedItemUrl, driveShareVisits, driveShareBlocks, driveShareBlock, driveShareUnblock, sharedRequest, sharedAppeal, driveShareMode, driveShareRequests, driveShareDecide,
 } = api;
 
@@ -613,3 +625,11 @@ async function fingerprint() {
     return Array.from(new Uint8Array(buf).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
   } catch { return undefined; }
 }
+
+// Unlocked Drive folders for this tab only (sessionStorage): closing the tab locks them again.
+const UNLOCK_KEY = "ranilix.unlocks";
+const readUnlocks = () => { try { const all = JSON.parse(sessionStorage.getItem(UNLOCK_KEY) || "{}"); const now = Date.now(); return Object.fromEntries(Object.entries(all).filter(([, v]) => v.exp > now)); } catch { return {}; } };
+function saveUnlock(id, token, exp) { try { sessionStorage.setItem(UNLOCK_KEY, JSON.stringify({ ...readUnlocks(), [id]: { token, exp } })); } catch { /* ignore */ } }
+export function forgetUnlock(id) { try { const all = readUnlocks(); delete all[id]; sessionStorage.setItem(UNLOCK_KEY, JSON.stringify(all)); } catch { /* ignore */ } }
+export const isUnlocked = (id) => !!readUnlocks()[id];
+function unlockHeader() { return Object.values(readUnlocks()).map((v) => v.token).join(","); }

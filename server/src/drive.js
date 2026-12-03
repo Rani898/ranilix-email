@@ -1,3 +1,4 @@
+import { lockRoute, makeGuard } from "./driveLock.js";
 import { referralBonusBytes } from "./growth.js";
 // Drive: personal file storage inside each account.
 // Files live in Cloudflare R2 when the DRIVE bucket is connected (10 GB free), otherwise in the
@@ -130,6 +131,7 @@ const clientItem = (r) => ({
   createdAt: r.created_at, updatedAt: r.updated_at, shared: !!r.share_token, shareToken: r.share_token || null,
   downloads: r.downloads || 0, viewOnly: !!r.view_only, requests: r.pending || 0,
   cover: r.cover_token ? `/api/drive/cover/${r.cover_token}` : null,
+  locked: !!r.locked,
 });
 
 async function ownItem(env, userId, id) {
@@ -553,14 +555,17 @@ export async function driveRoute(req, env, path, url, user, h) {
   if (!path.startsWith("/api/drive")) return null;
   const backend = await driveBackend(env);
   if (backend.kind === "none") throw new HttpError(503, "File storage isn't set up on the server yet.", "drive_off");
+  const { guard, guardInside, isOpen } = makeGuard(env, req, user.id, HttpError);
+  const folderArg = async (raw) => { const id = await folderParam(env, user.id, raw, HttpError); if (id) await guard(id); return id; };
   const usage = async () => ({ used: await usedBy(env, user.id), quota: await quotaOf(env, user.id, !!h.admin), maxFile: backend.maxFile, backend: backend.kind });
 
   // List a folder
   if (path === "/api/drive" && req.method === "GET") {
-    const folder = await folderParam(env, user.id, url.searchParams.get("folder"), HttpError);
-    const { results } = await env.DB.prepare(`SELECT f.*, COALESCE(s.downloads, 0) AS downloads, COALESCE(o.view_only, 0) AS view_only, c.token AS cover_token,
+    const folder = await folderArg(url.searchParams.get("folder"));
+    const { results } = await env.DB.prepare(`SELECT f.*, lk.folder_id AS locked, COALESCE(s.downloads, 0) AS downloads, COALESCE(o.view_only, 0) AS view_only, c.token AS cover_token,
       (SELECT COUNT(*) FROM drive_share_requests q WHERE q.share_id = f.id AND q.status = 'pending') AS pending
       FROM drive_files f LEFT JOIN drive_share_stats s ON s.file_id = f.id LEFT JOIN drive_share_opts o ON o.file_id = f.id LEFT JOIN drive_folder_covers c ON c.folder_id = f.id
+      LEFT JOIN drive_folder_locks lk ON lk.folder_id = f.id
       WHERE f.user_id = ? AND f.parent_id IS ? ORDER BY f.is_folder DESC, f.name COLLATE NOCASE LIMIT 1000`)
       .bind(user.id, folder).all();
     return json({ items: results.map(clientItem), path: await breadcrumbs(env, user.id, folder), ...(await usage()) });
@@ -568,8 +573,13 @@ export async function driveRoute(req, env, path, url, user, h) {
 
   // All folders (for "move to")
   if (path === "/api/drive/folders" && req.method === "GET") {
-    const { results } = await env.DB.prepare("SELECT id, name, parent_id FROM drive_files WHERE user_id = ? AND is_folder = 1 ORDER BY name COLLATE NOCASE LIMIT 1000").bind(user.id).all();
-    return json({ folders: results.map((r) => ({ id: String(r.id), name: r.name, parent: r.parent_id ? String(r.parent_id) : null })) });
+    const { results } = await env.DB.prepare("SELECT f.id, f.name, f.parent_id, l.folder_id AS locked FROM drive_files f LEFT JOIN drive_folder_locks l ON l.folder_id = f.id WHERE f.user_id = ? AND f.is_folder = 1 ORDER BY f.name COLLATE NOCASE LIMIT 1000").bind(user.id).all();
+    // Folders inside a locked folder that isn't open stay hidden.
+    const byId = new Map(results.map((r) => [r.id, r]));
+    const hidden = async (r) => { for (let p = byId.get(r.parent_id), i = 0; p && i < 40; p = byId.get(p.parent_id), i++) if (p.locked && !(await isOpen(p.id))) return true; return false; };
+    const visible = [];
+    for (const r of results) if (!(await hidden(r))) visible.push(r);
+    return json({ folders: visible.map((r) => ({ id: String(r.id), name: r.name, parent: r.parent_id ? String(r.parent_id) : null, locked: !!r.locked })) });
   }
 
   // New folder
@@ -577,7 +587,7 @@ export async function driveRoute(req, env, path, url, user, h) {
     const { name, parent } = await readJson(req);
     const n = cleanName(name);
     if (!n) throw new HttpError(400, "Give the folder a name.", "drive_name");
-    const parentId = await folderParam(env, user.id, parent, HttpError);
+    const parentId = await folderArg(parent);
     const now = Date.now();
     const final = await freeName(env, user.id, parentId, n);
     const res = await env.DB.prepare("INSERT INTO drive_files (user_id, parent_id, name, is_folder, size, mime, storage_key, created_at, updated_at) VALUES (?, ?, ?, 1, 0, '', NULL, ?, ?)")
@@ -596,7 +606,7 @@ export async function driveRoute(req, env, path, url, user, h) {
     if (used + size > quota) throw new HttpError(413, "Not enough space in your drive.", "drive_full", { quota: Math.round(quota / MB) });
     if ((await siteUsed(env)) + size > backend.capacity) throw new HttpError(507, "The site's storage is full.", "drive_site_full");
     await h.rateLimit(env, `drive:up:${user.id}`, backend.kind === "kv" ? 200 : 2000, 24 * 3600 * 1000);
-    const parentId = await folderParam(env, user.id, url.searchParams.get("parent"), HttpError);
+    const parentId = await folderArg(url.searchParams.get("parent"));
     const mime = (req.headers.get("Content-Type") || "application/octet-stream").split(";")[0].slice(0, 100);
     const key = `${backend.kind === "r2" ? "drive" : "kvd"}/${user.id}/${h.randomHex(16)}`;
     // KV needs the whole file; R2 takes the stream as it arrives.
@@ -624,7 +634,7 @@ export async function driveRoute(req, env, path, url, user, h) {
     if (used + total > quota) throw new HttpError(413, "Not enough space in your drive.", "drive_full", { quota: Math.round(quota / MB) });
     if ((await siteUsed(env)) + total > backend.capacity) throw new HttpError(507, "The site's storage is full.", "drive_site_full");
     await h.rateLimit(env, `drive:up:${user.id}`, 2000, 24 * 3600 * 1000);
-    const parentId = await folderParam(env, user.id, parent, HttpError);
+    const parentId = await folderArg(parent);
     const mime = String(rawMime || "application/octet-stream").split(";")[0].slice(0, 100);
     const key = `drive/${user.id}/${h.randomHex(16)}`;
     const mp = await env.DRIVE.createMultipartUpload(key, { httpMetadata: { contentType: mime } });
@@ -678,7 +688,7 @@ export async function driveRoute(req, env, path, url, user, h) {
     if (!att) throw new HttpError(404, "Attachment not found.", "drive_not_found");
     const [used, quota] = [await usedBy(env, user.id), await quotaOf(env, user.id, !!h.admin)];
     if (used + att.size > quota) throw new HttpError(413, "Not enough space in your drive.", "drive_full", { quota: Math.round(quota / MB) });
-    const parentId = await folderParam(env, user.id, parent, HttpError);
+    const parentId = await folderArg(parent);
     const now = Date.now();
     const final = await freeName(env, user.id, parentId, cleanName(att.filename) || "file");
     const res = await env.DB.prepare("INSERT INTO drive_files (user_id, parent_id, name, is_folder, size, mime, storage_key, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)")
@@ -696,12 +706,18 @@ export async function driveRoute(req, env, path, url, user, h) {
     for (let i = 0; i < list.length; i += 90) {
       const part = list.slice(i, i + 90);
       const marks = part.map(() => "?").join(",");
-      const { results } = await env.DB.prepare(`SELECT id FROM drive_files WHERE user_id = ? AND is_folder = 0 AND id IN (${marks})`).bind(user.id, ...part).all();
+      const { results } = await env.DB.prepare(`SELECT id, parent_id FROM drive_files WHERE user_id = ? AND is_folder = 0 AND id IN (${marks})`).bind(user.id, ...part).all();
       found.push(...results);
+    }
+    const okParents = new Map();
+    const allowed = [];
+    for (const r of found) {
+      if (!okParents.has(r.parent_id)) okParents.set(r.parent_id, await guard(r.parent_id).then(() => true, () => false));
+      if (okParents.get(r.parent_id)) allowed.push(r);
     }
     const expires = Date.now() + 6 * 3600 * 1000;
     const links = {};
-    const stmts = found.map((r) => {
+    const stmts = allowed.map((r) => {
       const token = h.randomHex(20);
       links[String(r.id)] = `/api/drive/f/${token}`;
       return env.DB.prepare("INSERT INTO drive_links (token, file_id, expires_at) VALUES (?, ?, ?)").bind(token, r.id, expires);
@@ -710,10 +726,14 @@ export async function driveRoute(req, env, path, url, user, h) {
     return json({ links });
   }
 
-  const m = path.match(/^\/api\/drive\/(\d+)(\/download|\/share|\/share-mode|\/link|\/visits|\/requests(?:\/\d+)?|\/block|\/blocks(?:\/\d+)?|\/cover)?$/);
+  const m = path.match(/^\/api\/drive\/(\d+)(\/download|\/share|\/share-mode|\/link|\/visits|\/requests(?:\/\d+)?|\/block|\/blocks(?:\/\d+)?|\/cover|\/lock|\/unlock)?$/);
   if (!m) return null;
   const item = await ownItem(env, user.id, m[1]);
   if (!item) throw new HttpError(404, "Not found.", "drive_not_found");
+
+  // Folder password: set, open or remove (checked against the folder password, not the guard).
+  if (m[2] === "/lock" || m[2] === "/unlock") return lockRoute(req, env, item, m[2].slice(1), user, h, (id) => (item.parent_id ? guard(item.parent_id) : Promise.resolve()));
+  await guard(item.id);
 
   // Set a folder's cover image/GIF (raw image body).
   if (m[2] === "/cover" && req.method === "POST") {
@@ -857,7 +877,7 @@ export async function driveRoute(req, env, path, url, user, h) {
       if (!name) throw new HttpError(400, "Give it a name.", "drive_name");
     }
     if (body.parent !== undefined) {
-      parentId = await folderParam(env, user.id, body.parent, HttpError);
+      parentId = await folderArg(body.parent);
       if (item.is_folder && parentId && (await subtree(env, user.id, item.id)).includes(parentId)) {
         throw new HttpError(400, "A folder can't go inside itself.", "drive_loop");
       }
@@ -871,6 +891,7 @@ export async function driveRoute(req, env, path, url, user, h) {
   // Delete (a folder with everything in it)
   if (!m[2] && req.method === "DELETE") {
     const ids = item.is_folder ? await subtree(env, user.id, item.id) : [item.id];
+    if (item.is_folder) await guardInside(ids);
     const keys = [];
     for (let i = 0; i < ids.length; i += 90) {
       const part = ids.slice(i, i + 90);
@@ -881,6 +902,7 @@ export async function driveRoute(req, env, path, url, user, h) {
       const { results: covers } = await env.DB.prepare(`SELECT storage_key FROM drive_folder_covers WHERE folder_id IN (${marks})`).bind(...part).all();
       keys.push(...covers.map((r) => r.storage_key).filter(Boolean));
       await env.DB.prepare(`DELETE FROM drive_folder_covers WHERE folder_id IN (${marks})`).bind(...part).run();
+      await env.DB.prepare(`DELETE FROM drive_folder_locks WHERE folder_id IN (${marks})`).bind(...part).run();
       await env.DB.prepare(`DELETE FROM drive_files WHERE user_id = ? AND id IN (${marks})`).bind(user.id, ...part).run();
     }
     for (const k of keys) await remove(env, k);
@@ -897,6 +919,8 @@ export async function driveCleanup(env) {
   await env.DB.prepare("DELETE FROM drive_share_requests WHERE created_at < ? OR share_id NOT IN (SELECT id FROM drive_files)").bind(Date.now() - 180 * 24 * 3600 * 1000).run();
   await env.DB.prepare("DELETE FROM drive_share_opts WHERE file_id NOT IN (SELECT id FROM drive_files)").run();
   await env.DB.prepare("DELETE FROM drive_folder_covers WHERE folder_id NOT IN (SELECT id FROM drive_files)").run();
+  await env.DB.prepare("DELETE FROM drive_folder_locks WHERE folder_id NOT IN (SELECT id FROM drive_files)").run();
+  await env.DB.prepare("DELETE FROM drive_unlocks WHERE expires_at < ?").bind(Date.now()).run();
   await env.DB.prepare("DELETE FROM drive_share_blocks WHERE share_id NOT IN (SELECT id FROM drive_files)").run();
   await env.DB.prepare("DELETE FROM drive_share_ids WHERE at < ? OR share_id NOT IN (SELECT id FROM drive_files)").bind(Date.now() - 180 * 24 * 3600 * 1000).run();
   if (!env.DRIVE) return;
