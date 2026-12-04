@@ -15,7 +15,7 @@ import { getSkin, skinPublicRoute, skinRoute } from "./skin.js";
 import { aiRoute } from "./ai.js";
 import { advisorRoute } from "./advisor.js";
 import { wrappedRoute } from "./wrapped.js";
-import { abuseAdminRoute, recordSignup, signupGuard } from "./abuse.js";
+import { abuseAdminRoute, forgetVpnMode, isVpnRequest, recordSignup, signupGuard, vpnMode } from "./abuse.js";
 import { inviteInfo, promoFooter, promoFooterOn, recordReferral, setPromoFooter } from "./growth.js";
 import { monthlySummaries, noteReceipt, receiptsRoute } from "./money.js";
 import { calendarRoute } from "./calendar.js";
@@ -346,6 +346,7 @@ async function getSettings(env) {
     outboundConfigured: !!env.RESEND_API_KEY,
     announcement: { enabled: s.announcement_enabled === "1", text: s.announcement_text || "", level: s.announcement_level || "info" },
     tempMode: ["off", "chosen", "all"].includes(s.temp_mode) ? s.temp_mode : "chosen",
+    vpnBlock: ["off", "signup", "all"].includes(s.vpn_block) ? s.vpn_block : "signup",
     driveDefaultMb: Number.isFinite(Number(s.drive_default_mb)) && s.drive_default_mb !== undefined ? Number(s.drive_default_mb) : 100,
     drive: await (async () => {
       const b = await driveBackend(env);
@@ -692,6 +693,7 @@ async function adminRoute(req, env, admin, path, url, log) {
     if (typeof body.signupsOpen === "boolean") await setSetting(env, "signups_open", body.signupsOpen ? "1" : "0");
     if (typeof body.outboundEnabled === "boolean") await setSetting(env, "outbound_enabled", body.outboundEnabled ? "1" : "0");
     if (["off", "chosen", "all"].includes(body.tempMode)) await setSetting(env, "temp_mode", body.tempMode);
+    if (["off", "signup", "all"].includes(body.vpnBlock)) { await setSetting(env, "vpn_block", body.vpnBlock); forgetVpnMode(); }
     if (body.driveCapGb !== undefined) {
       const g = Math.round(Number(body.driveCapGb));
       if (!env.DRIVE) throw new HttpError(400, "R2 isn't connected yet.", "drive_cap_kv");
@@ -715,6 +717,7 @@ async function adminRoute(req, env, admin, path, url, log) {
       body.announcement && `באנר: ${body.announcement.enabled ? "מוצג" : "מוסתר"}`,
       body.driveDefaultMb !== undefined && `נפח דרייב התחלתי: ${body.driveDefaultMb}MB`,
       body.driveCapGb !== undefined && `תקרת אחסון לכל האתר: ${body.driveCapGb}GB`,
+      body.vpnBlock && `חסימת VPN: ${{ off: "כבויה", signup: "בהרשמה", all: "בכל האתר" }[body.vpnBlock] || ""}`,
       body.tempMode && `כתובות זמניות: ${{ off: "כבוי", chosen: "לאנשים שנבחרו", all: "לכולם" }[body.tempMode] || ""}`].filter(Boolean).join(" · ");
     log("admin", "⚙️ הגדרות האתר שונו", { "מנהל": admin.email, "מה השתנה": changed });
     return json(await getSettings(env));
@@ -741,6 +744,11 @@ async function route(req, env, log) {
   if (path.startsWith("/api/") && !path.startsWith("/api/discord/") && await isBanned(env, req)) {
     const u = await requireUser(req, env).catch(() => null);
     if (!u || !isAdmin(env, u.username)) throw new HttpError(403, "Access to Ranilix has been blocked.", "banned");
+  }
+  // "Block VPNs everywhere": nothing works over a VPN / server network (admins still pass).
+  if (path.startsWith("/api/") && !path.startsWith("/api/discord/") && isVpnRequest(req) && (await vpnMode(env)) === "all") {
+    const u = await requireUser(req, env).catch(() => null);
+    if (!u || !isAdmin(env, u.username)) throw new HttpError(403, "Ranilix doesn't work over a VPN. Turn it off and try again.", "vpn_blocked");
   }
 
   if (path === "/api/announcement" && req.method === "GET") {
@@ -784,7 +792,7 @@ async function route(req, env, log) {
       }
     }
 
-    const guard = await signupGuard(env, req, { rateLimit, log, country, deviceId, fingerprint, timeZone, joiningGroup: !!ownerId });
+    const guard = await signupGuard(env, req, { rateLimit, log, country, deviceId, fingerprint, timeZone, joiningGroup: !!ownerId, HttpError });
     const salt = randomHex(16);
     const hash = await hashPassword(password, salt);
     let userId;

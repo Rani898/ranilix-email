@@ -1716,6 +1716,21 @@ function SettingsTab({ toast }) {
       <DriveSettingsCard s={s} save={save} saving={saving} />
 
       <Card className="p-5">
+        <h2 className="flex items-center gap-2 font-bold text-slate-900"><ShieldAlert className="h-4.5 w-4.5 text-rose-600" /> {t("admin.settings.vpnTitle")}</h2>
+        <p className="mt-1 text-sm text-slate-500">{t("admin.settings.vpnText")}</p>
+        <div className="mt-4 grid gap-2 sm:grid-cols-3">
+          {["off", "signup", "all"].map((m) => (
+            <button key={m} type="button" aria-pressed={(s.vpnBlock || "signup") === m} disabled={saving} onClick={() => save({ vpnBlock: m })}
+              className={`rounded-xl border p-3 text-start transition ${(s.vpnBlock || "signup") === m ? "border-brand-600 bg-brand-50 ring-2 ring-brand-200" : "border-slate-300 hover:border-brand-400"}`}>
+              <span className="block text-sm font-bold text-slate-900">{t(`admin.settings.vpnModes.${m}.title`)}</span>
+              <span className="mt-0.5 block text-xs text-slate-500">{t(`admin.settings.vpnModes.${m}.text`)}</span>
+            </button>
+          ))}
+        </div>
+        <p className="mt-3 text-xs leading-relaxed text-slate-500">{t("admin.settings.vpnNote")}</p>
+      </Card>
+
+      <Card className="p-5">
         <h2 className="flex items-center gap-2 font-bold text-slate-900"><Hourglass className="h-4.5 w-4.5 text-violet-600" /> {t("admin.settings.tempTitle")}</h2>
         <p className="mt-1 text-sm text-slate-500">{t("admin.settings.tempText")}</p>
         <div className="mt-4 grid gap-2 sm:grid-cols-3">

@@ -222,7 +222,7 @@ const demo = {
     }
     return { ok: true, recipients, test: !!test };
   },
-  async settings() { await delay(150); return { tempMode: "chosen", driveDefaultMb: 100, drive: { backend: "kv", capacityMb: 1024, maxFileMb: 24 }, ...load().settings }; },
+  async settings() { await delay(150); return { tempMode: "chosen", vpnBlock: "signup", driveDefaultMb: 100, drive: { backend: "kv", capacityMb: 1024, maxFileMb: 24 }, ...load().settings }; },
   async setStaff(id, support) { const s = load(); const u = s.users.find((x) => x.id === id); if (u) u.staff = !!support; save(s); return { ok: true, staff: !!support }; },
   async setDriveQuota(id, quotaMb) {
     if (quotaMb !== null && !(quotaMb >= 0 && quotaMb <= 1024)) throw new ApiError("", "drive_quota_range", { max: 1024 });
@@ -237,6 +237,7 @@ const demo = {
     if (typeof patch.outboundEnabled === "boolean") s.settings.outboundEnabled = patch.outboundEnabled;
     if (patch.announcement) s.settings.announcement = { ...s.settings.announcement, ...patch.announcement };
     if (["off", "chosen", "all"].includes(patch.tempMode)) s.settings.tempMode = patch.tempMode;
+    if (["off", "signup", "all"].includes(patch.vpnBlock)) s.settings.vpnBlock = patch.vpnBlock;
     if (patch.driveDefaultMb !== undefined) s.settings.driveDefaultMb = Number(patch.driveDefaultMb);
     save(s);
     return { tempMode: "chosen", ...s.settings };

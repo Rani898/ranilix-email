@@ -9,9 +9,27 @@ const DAY = 24 * HOUR;
 
 // Organizations behind most VPN exits and cloud servers. Home and mobile ISPs don't match.
 // Cloudflare, Akamai and Fastly are left out on purpose: iPhone users with iCloud Private Relay come through them.
-const HOSTING_RE = /m247|datacamp|cdn77|hetzner|\bovh|digitalocean|amazon|aws|google cloud|google llc|microsoft|azure|linode|vultr|choopa|constant company|leaseweb|contabo|hostinger|tzulo|g-core|gcore|packethub|clouvider|zenlayer|psychz|quadranet|colocrossing|stark industries|ipxo|oracle|alibaba|tencent|scaleway|frantech|buyvm|proton|nord|surfshark|mullvad|private internet|kape|cyberghost|windscribe|expressvpn|hide\.me|ipvanish|hosting|datacenter|data center|dedicated server|vps|cloud computing|cloud services|cloud hosting|cloud llc|cloud limited/i;
+const HOSTING_RE = /novoserve|m247|datacamp|cdn77|hetzner|\bovh|digitalocean|amazon|aws|google cloud|google llc|microsoft|azure|linode|vultr|choopa|constant company|leaseweb|contabo|hostinger|tzulo|g-core|gcore|packethub|clouvider|zenlayer|psychz|quadranet|colocrossing|stark industries|ipxo|oracle|alibaba|tencent|scaleway|frantech|buyvm|proton|nord|surfshark|mullvad|private internet|kape|cyberghost|windscribe|expressvpn|hide\.me|ipvanish|hosting|datacenter|data center|dedicated server|vps|cloud computing|cloud services|cloud hosting|cloud llc|cloud limited/i;
 
 export const isHostingNetwork = (network) => !!network && HOSTING_RE.test(network);
+
+// Networks that are VPN exits even when their name doesn't say so (checked by number, from Cloudflare).
+// Proton VPN: 62371, 209103, 199218 · Datacamp/CDN77: 60068 · M247: 9009 · NovoServe: 24875, 939.
+const VPN_ASNS = new Set([62371, 209103, 199218, 60068, 9009, 24875, 939, 212238, 136787, 147049, 51852, 49981, 207137, 141039]);
+
+/** Is this request coming through a VPN / server network? */
+export const isVpnRequest = (req) => VPN_ASNS.has(Number(req.cf?.asn)) || isHostingNetwork(String(req.cf?.asOrganization || ""));
+
+// VPN rule from the admin settings: "off", "signup" (default: no new accounts over a VPN) or "all" (no access at all).
+let vpnCache = { mode: null, at: 0 };
+export async function vpnMode(env) {
+  if (vpnCache.mode && Date.now() - vpnCache.at < 60 * 1000) return vpnCache.mode;
+  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'vpn_block'").first().catch(() => null);
+  const mode = ["off", "signup", "all"].includes(row?.value) ? row.value : "signup";
+  vpnCache = { mode, at: Date.now() };
+  return mode;
+}
+export const forgetVpnMode = () => { vpnCache = { mode: null, at: 0 }; };
 const cleanDevice = (d) => (typeof d === "string" && /^[a-z0-9]{16,64}$/i.test(d) ? d.toLowerCase() : "");
 
 // Offset of a time zone right now, in minutes (null if the name is unknown).
@@ -25,7 +43,8 @@ function tzOffset(tz) {
 }
 
 /** Throws 429 (rate_limited) when a sign-up looks like mass creation. Returns facts to store after sign-up. */
-export async function signupGuard(env, req, { rateLimit, log, country, deviceId, fingerprint, timeZone, joiningGroup }) {
+export async function signupGuard(env, req, { rateLimit, log, country, deviceId, fingerprint, timeZone, joiningGroup, HttpError }) {
+  const h = { HttpError };
   const network = String(req.cf?.asOrganization || "").slice(0, 80);
   const device = cleanDevice(deviceId);
   const fp = cleanDevice(fingerprint);
@@ -38,6 +57,10 @@ export async function signupGuard(env, req, { rateLimit, log, country, deviceId,
   const tzMismatch = !timeZone || (a != null && b != null && Math.abs(a - b) >= 60);
   const suspect = hosting || tzMismatch || !device;
   const stop = (why) => (e) => { log("security", "🛑 נחסמה הרשמה חשודה", { "סיבה": why, "מדינה": country, "רשת": network || "?", "אזור זמן בדפדפן": timeZone || "—" }); throw e; };
+  if (isVpnRequest(req) && (await vpnMode(env)) !== "off") {
+    log("security", "🛡️ נחסמה הרשמה דרך VPN", { "רשת": network || "?", "ASN": String(req.cf?.asn || "?"), "מדינה": country });
+    throw new h.HttpError(403, "Sign-up isn't available over a VPN. Turn it off and try again.", "vpn_blocked");
+  }
   if (!joiningGroup) {
     // Someone already signed in who adds another address of their own is limited by the per-person address cap instead.
     if (device) await rateLimit(env, `signupdev:${device}`, 3, DAY).catch(stop("יותר מ-3 חשבונות מאותו דפדפן היום"));
