@@ -523,10 +523,11 @@ function Overview({ go, name }) {
   if (!stats) return <Spinner />;
 
   const daily = stats.signups.map((d) => d.count);
+  const last7 = daily.slice(-7);
   const sum = (a) => a.reduce((n, v) => n + v, 0);
   // The card shows the total number of users, so the % is how much that total grew in 7 days
   // (not this week's sign-ups vs last week's, which jumps to +1000% after one busy day).
-  const weekAgo = stats.users - sum(daily.slice(-7));
+  const weekAgo = stats.users - sum(last7);
   const growth = weekAgo > 0 ? Math.round(((stats.users - weekAgo) / weekAgo) * 100) : null;
   const activePct = stats.users ? Math.round((stats.activeWeek / stats.users) * 100) : 0;
   const hour = new Date().getHours();
