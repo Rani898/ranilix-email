@@ -19,6 +19,7 @@ import { abuseAdminRoute, recordSignup, signupGuard } from "./abuse.js";
 import { inviteInfo, promoFooter, promoFooterOn, recordReferral, setPromoFooter } from "./growth.js";
 import { monthlySummaries, noteReceipt, receiptsRoute } from "./money.js";
 import { calendarRoute } from "./calendar.js";
+import { banAdminRoute, isBanned, noteMarks } from "./bans.js";
 import { siteOwner, sitesCleanup, sitesRoute } from "./sites.js";
 import { createLogger, discordAdminStatus, discordInteraction, discordNotify, discordRegister, discordAccountsFor, tagBonusFor, discordStatus, discordOAuthStart, discordOAuthCallback, discordTagRefresh } from "./discord.js";
 
@@ -133,7 +134,7 @@ function corsHeaders(req, env) {
   const allowed = (env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
   const h = {
     "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Support-Key, X-Drive-Unlock",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Support-Key, X-Drive-Unlock, X-Rx-Id",
     "Access-Control-Expose-Headers": "Content-Disposition, Content-Range, Accept-Ranges",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin",
@@ -451,7 +452,8 @@ async function adminRoute(req, env, admin, path, url, log) {
              (SELECT MAX(last_seen) FROM device_sessions WHERE user_id = u.id) AS last_seen,
              COALESCE((SELECT owner_id FROM account_owners WHERE user_id = u.id), u.id) AS owner_id,
              (SELECT COUNT(*) FROM messages WHERE user_id = u.id) AS messages,
-             (SELECT COALESCE(SUM(size), 0) FROM attachments WHERE user_id = u.id) AS storage
+             (SELECT COALESCE(SUM(size), 0) FROM attachments WHERE user_id = u.id) AS storage,
+             EXISTS (SELECT 1 FROM bans b WHERE b.user_id = u.id) AS banned
       FROM users u LEFT JOIN user_meta m ON m.user_id = u.id
       WHERE u.username LIKE ?
       ORDER BY u.created_at DESC LIMIT 50 OFFSET ?`).bind(q, offset).all();
@@ -499,7 +501,7 @@ async function adminRoute(req, env, admin, path, url, log) {
         staff: staffSet.has(u.id), tempAccess: tempSet.has(u.id), discord: discordOf.get(u.id) || null,
         drive: { used: driveUsed.get(u.id) || 0, quota: isAdmin(env, u.username) ? maxQ : Math.min(driveQuota.get(u.id) ?? defaultQuota, maxQ), custom: driveQuota.has(u.id) },
         id: String(u.id), email: `${u.username}@${env.MAIL_DOMAIN}`, createdAt: u.created_at, lastLoginAt: u.last_login_at, lastActiveAt: Math.max(u.last_login_at || 0, u.last_seen || 0) || null,
-        messages: u.messages, storageBytes: u.storage, suspended: !!u.suspended, admin: isAdmin(env, u.username),
+        messages: u.messages, storageBytes: u.storage, suspended: !!u.suspended, banned: !!u.banned, admin: isAdmin(env, u.username),
         accounts: { used: used.get(u.owner_id) || 1, max: (limits.get(u.owner_id) ?? DEFAULT_ACCOUNTS) + (tagOf.get(u.owner_id) || 0), tagBonus: tagOf.get(u.owner_id) || 0 },
         linked: linked.get(u.owner_id) || [],
       })),
@@ -735,6 +737,12 @@ async function route(req, env, log) {
 
   if (path === "/" && req.method === "GET") return json({ ok: true, service: "ranilix-email-api", domain: env.MAIL_DOMAIN, files: !!env.FILES });
 
+  // Fully banned people (IP / browser / computer) get nothing, sign-up and log-in included. Admins always pass.
+  if (path.startsWith("/api/") && !path.startsWith("/api/discord/") && await isBanned(env, req)) {
+    const u = await requireUser(req, env).catch(() => null);
+    if (!u || !isAdmin(env, u.username)) throw new HttpError(403, "Access to Ranilix has been blocked.", "banned");
+  }
+
   if (path === "/api/announcement" && req.method === "GET") {
     const { announcement } = await getSettings(env);
     return json(announcement.enabled && announcement.text ? announcement : { enabled: false });
@@ -890,6 +898,7 @@ async function route(req, env, log) {
 
   // ---- Everything below needs a logged-in user ----
   const user = await requireUser(req, env);
+  await noteMarks(env, req, user.id);
 
   if (path.startsWith("/api/google/")) return googleRoute(req, env, path, url, user, { HttpError, json, htmlToText, randomHex, log });
 
@@ -1105,6 +1114,8 @@ async function route(req, env, log) {
       log("security", "🕵️ משתמש רגיל ניסה לגשת לפאנל הניהול", { "כתובת": user.email, "נתיב": path, "מדינה": country });
       throw new HttpError(404, "Not found.", "not_found"); // don't reveal the panel exists
     }
+    const banned = await banAdminRoute(req, env, path, user, { json, HttpError, isAdmin, log });
+    if (banned) return banned;
     const abuse = await abuseAdminRoute(req, env, path, url, user, { json, HttpError, isAdmin, deleteUserCompletely, log });
     if (abuse) return abuse;
     return adminRoute(req, env, user, path, url, log);

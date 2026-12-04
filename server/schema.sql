@@ -559,3 +559,21 @@ CREATE TABLE IF NOT EXISTS drive_unlocks (
   folder_id   INTEGER NOT NULL,
   expires_at  INTEGER NOT NULL
 );
+
+-- Full bans: IPs (IPv6 by /64), browser ids and computer fingerprints of a banned person.
+CREATE TABLE IF NOT EXISTS bans (
+  kind       TEXT NOT NULL,
+  value      TEXT NOT NULL,
+  user_id    INTEGER,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (kind, value)
+);
+CREATE INDEX IF NOT EXISTS idx_bans_user ON bans(user_id);
+-- Browser ids / fingerprints each signed-in user has used (so a ban can cover all of them).
+CREATE TABLE IF NOT EXISTS device_marks (
+  user_id   INTEGER NOT NULL,
+  kind      TEXT NOT NULL,
+  value     TEXT NOT NULL,
+  last_seen INTEGER NOT NULL,
+  PRIMARY KEY (user_id, kind, value)
+);

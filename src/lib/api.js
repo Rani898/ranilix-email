@@ -32,8 +32,14 @@ export function checkFiles(files) {
   return null;
 }
 
+// "<browser id>.<computer fingerprint>" sent with every request, so a full ban can't be dodged by a new account.
+let clientIdP = null;
+const clientId = () => (clientIdP ||= fingerprint().then((fp) => [deviceId(), fp].filter(Boolean).join(".")).catch(() => ""));
+
 export async function request(path, { method = "GET", body, form, auth = false, raw = false, headers: extra = {} } = {}) {
   const headers = { ...extra };
+  const cid = await clientId();
+  if (cid) headers["X-Rx-Id"] = cid;
   if (body) headers["Content-Type"] = "application/json";
   if (auth) headers.Authorization = `Bearer ${getSession()?.token || ""}`;
   if (auth && path.startsWith("/api/drive")) { const u = unlockHeader(); if (u) headers["X-Drive-Unlock"] = u; }

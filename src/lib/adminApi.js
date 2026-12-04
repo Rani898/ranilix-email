@@ -29,6 +29,9 @@ const live = {
   setReportStatus: (id, status) => request(`/api/admin/reports/${id}`, { method: "PUT", body: { status }, auth: true }),
   deleteReport: (id) => request(`/api/admin/reports/${id}`, { method: "DELETE", auth: true }),
   reportImages: (id) => request(`/api/admin/reports/${id}/images`, { auth: true }),
+  banPreview: (id) => request(`/api/admin/users/${id}/ban`, { auth: true }),
+  ban: (id) => request(`/api/admin/users/${id}/ban`, { method: "POST", auth: true }),
+  unban: (id) => request(`/api/admin/users/${id}/ban`, { method: "DELETE", auth: true }),
   support: (status = "open") => request(`/api/admin/support?status=${status}`, { auth: true }),
   supportThread: (id) => request(`/api/admin/support/${id}`, { auth: true }),
   supportReply: (id, message) => request(`/api/admin/support/${id}/messages`, { method: "POST", body: { message }, auth: true }),
@@ -182,6 +185,24 @@ const demo = {
   supportOnline: (online) => supportDemo.adminSetOnline(online),
   supportAi: async (ai) => ({ ai, aiReady: false }),
   async reportImages() { return { images: [] }; },
+  async banPreview(id) {
+    await delay(200);
+    const u = load().users.find((x) => x.id === id);
+    return { banned: !!u?.banned, accounts: [u?.email].filter(Boolean), ips: ["85.130.12.44", "2a0d:6fc0:1a2b:3c4d::/64"], devices: 1, computers: 2, skipped: 0 };
+  },
+  async ban(id) {
+    const s = load(); const u = s.users.find((x) => x.id === id);
+    if (u?.admin) throw new ApiError("", "admin_protected");
+    if (u) { u.banned = true; u.suspended = true; }
+    save(s);
+    return { ok: true, ips: 2, devices: 1, computers: 2, accounts: 1 };
+  },
+  async unban(id) {
+    const s = load(); const u = s.users.find((x) => x.id === id);
+    if (u) { u.banned = false; u.suspended = false; }
+    save(s);
+    return { ok: true };
+  },
   async deleteReport(id) { const s = load(); s.reports = demoReports().filter((r) => r.id !== id); save(s); },
   async sendBroadcast(subject, body, test) {
     await delay(500);

@@ -5,6 +5,7 @@ import {
   Compass,
   ArrowUpRight,
   AtSign,
+  Ban,
   Bell,
   Sparkles,
   Palette,
@@ -606,6 +607,7 @@ function RolePills({ user }) {
 function StatusPill({ user }) {
   const { t } = useI18n();
   if (user.admin) return <span className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-700"><ShieldCheck className="h-3.5 w-3.5" /> {t("admin.users.admin")}</span>;
+  if (user.banned) return <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white"><Ban className="h-3.5 w-3.5" /> {t("admin.ban.pill")}</span>;
   if (user.suspended) return <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700"><span className="h-1.5 w-1.5 rounded-full bg-rose-500" /> {t("admin.users.suspended")}</span>;
   // Real activity, not just "the account exists": last sign-in or last request from any device.
   const last = user.lastActiveAt || user.lastLoginAt || 0;
@@ -645,6 +647,45 @@ function SuspendModal({ user, onClose, onDone }) {
     <Modal tone="danger" title={t("admin.users.suspendTitle", { email: user.email })} onClose={onClose}
       footer={<><Button variant="ghost" onClick={onClose}>{t("admin.users.cancel")}</Button><Button variant="danger" onClick={run} disabled={busy}>{busy && <Loader2 className="h-4 w-4 animate-spin" />}{t("admin.users.suspendButton")}</Button></>}>
       <p>{t("admin.users.suspendText")}</p>
+      {error && <p role="alert" className="mt-3 text-rose-600">{error}</p>}
+    </Modal>
+  );
+}
+
+/** Full ban: shows what will be blocked (IPs, browsers, computers, linked addresses), then bans or lifts it. */
+function BanModal({ user, onClose, onDone }) {
+  const { t } = useI18n();
+  const errorText = useErrorText();
+  const [info, setInfo] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => { adminApi.banPreview(user.id).then(setInfo).catch((e) => setError(errorText(e))); }, [user.id, errorText]);
+  const lifting = !!(info?.banned || user.banned);
+  const run = async () => {
+    setBusy(true);
+    try { await (lifting ? adminApi.unban(user.id) : adminApi.ban(user.id)); onDone(lifting); } catch (e) { setError(errorText(e)); setBusy(false); }
+  };
+  const nothing = info && !info.ips.length && !info.devices && !info.computers;
+  return (
+    <Modal tone={lifting ? undefined : "danger"} title={t(lifting ? "admin.ban.liftTitle" : "admin.ban.title", { email: user.email })} onClose={onClose}
+      footer={<><Button variant="ghost" onClick={onClose}>{t("admin.users.cancel")}</Button>
+        <Button variant={lifting ? "primary" : "danger"} onClick={run} disabled={busy || !info}>{busy && <Loader2 className="h-4 w-4 animate-spin" />}{t(lifting ? "admin.ban.liftButton" : "admin.ban.button")}</Button></>}>
+      {!info && !error && <Spinner />}
+      {info && lifting && <p>{t("admin.ban.liftText")}</p>}
+      {info && !lifting && (
+        <>
+          <p>{t("admin.ban.text")}</p>
+          <ul className="mt-4 space-y-2 rounded-2xl border border-slate-200 p-4 text-sm">
+            <li className="flex justify-between gap-3"><span className="text-slate-600">{t("admin.ban.accounts")}</span><span className="text-end font-semibold text-slate-900" dir="ltr">{info.accounts.join(", ")}</span></li>
+            <li className="flex justify-between gap-3"><span className="text-slate-600">{t("admin.ban.ips")}</span><span className="text-end font-mono text-xs font-semibold text-slate-900" dir="ltr">{info.ips.length ? info.ips.join(", ") : "–"}</span></li>
+            <li className="flex justify-between gap-3"><span className="text-slate-600">{t("admin.ban.browsers")}</span><span className="font-semibold text-slate-900">{info.devices}</span></li>
+            <li className="flex justify-between gap-3"><span className="text-slate-600">{t("admin.ban.computers")}</span><span className="font-semibold text-slate-900">{info.computers}</span></li>
+          </ul>
+          {info.skipped > 0 && <p className="mt-3 rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-900">{t("admin.ban.skipped", { n: info.skipped })}</p>}
+          {nothing && <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">{t("admin.ban.nothing")}</p>}
+          <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">{t("admin.ban.honest")}</p>
+        </>
+      )}
       {error && <p role="alert" className="mt-3 text-rose-600">{error}</p>}
     </Modal>
   );
@@ -1093,6 +1134,7 @@ function UserDetail({ user, onAction, onPick, onClose }) {
             {user.suspended
               ? <ActionRow icon={UserCheck} title={m("restore")} desc={m("restoreDesc")} onClick={() => onAction("restore")} />
               : <ActionRow icon={UserX} title={m("suspend")} desc={m("suspendDesc")} tone="warn" onClick={() => onAction("suspend")} />}
+            <ActionRow icon={Ban} title={t(user.banned ? "admin.ban.liftRow" : "admin.ban.row")} desc={t(user.banned ? "admin.ban.liftRowDesc" : "admin.ban.rowDesc")} tone="danger" onClick={() => onAction("ban")} />
             <ActionRow icon={Trash2} title={m("delete")} desc={m("deleteDesc")} tone="danger" onClick={() => onAction("delete")} />
           </div>
         </>
@@ -1246,6 +1288,7 @@ function UsersTab({ toast }) {
       {dialog?.kind === "linked" && <LinkedModal user={dialog.user} onClose={() => setDialog(null)} onPick={(email) => { setDialog(null); pickEmail(email); }} />}
       {dialog?.kind === "accounts" && <AccountsModal user={dialog.user} onClose={() => setDialog(null)} onDone={done("admin.users.accountsDone", dialog.user)} />}
       {dialog?.kind === "signups" && <SignupsModal onClose={() => setDialog(null)} onDone={(n) => { setDialog(null); toast(t("admin.signups.deletedToast", { n })); load(q); }} />}
+      {dialog?.kind === "ban" && <BanModal user={dialog.user} onClose={() => setDialog(null)} onDone={(lifted) => { setDialog(null); toast(t(lifted ? "admin.ban.liftedToast" : "admin.ban.bannedToast", { email: dialog.user.email })); load(q); }} />}
       {dialog?.kind === "delete" && <DeleteModal user={dialog.user} onClose={() => setDialog(null)} onDone={done("admin.users.deletedToast", dialog.user)} />}
     </div>
   );
