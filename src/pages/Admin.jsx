@@ -665,7 +665,7 @@ function BanModal({ user, onClose, onDone }) {
     setBusy(true);
     try { await (lifting ? adminApi.unban(user.id) : adminApi.ban(user.id)); onDone(lifting); } catch (e) { setError(errorText(e)); setBusy(false); }
   };
-  const nothing = info && !info.ips.length && !info.devices && !info.computers;
+  const nothing = info && !info.ips.length && !info.devices && !info.computers && !info.hardware;
   return (
     <Modal tone={lifting ? undefined : "danger"} title={t(lifting ? "admin.ban.liftTitle" : "admin.ban.title", { email: user.email })} onClose={onClose}
       footer={<><Button variant="ghost" onClick={onClose}>{t("admin.users.cancel")}</Button>
@@ -680,6 +680,7 @@ function BanModal({ user, onClose, onDone }) {
             <li className="flex justify-between gap-3"><span className="text-slate-600">{t("admin.ban.ips")}</span><span className="text-end font-mono text-xs font-semibold text-slate-900" dir="ltr">{info.ips.length ? info.ips.join(", ") : "–"}</span></li>
             <li className="flex justify-between gap-3"><span className="text-slate-600">{t("admin.ban.browsers")}</span><span className="font-semibold text-slate-900">{info.devices}</span></li>
             <li className="flex justify-between gap-3"><span className="text-slate-600">{t("admin.ban.computers")}</span><span className="font-semibold text-slate-900">{info.computers}</span></li>
+            <li className="flex justify-between gap-3"><span className="text-slate-600">{t("admin.ban.hardware")}</span><span className="font-semibold text-slate-900">{info.hardware || 0}</span></li>
           </ul>
           {info.skipped > 0 && <p className="mt-3 rounded-xl bg-sky-50 px-3 py-2 text-xs text-sky-900">{t("admin.ban.skipped", { n: info.skipped })}</p>}
           {nothing && <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">{t("admin.ban.nothing")}</p>}

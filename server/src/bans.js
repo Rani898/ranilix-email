@@ -19,8 +19,8 @@ export function normIp(ip) {
 
 /** Browser id and computer fingerprint the site sends with every request ("X-Rx-Id: <device>.<fingerprint>"). */
 export function clientMarks(req) {
-  const [dev = "", fp = ""] = String(req.headers.get("X-Rx-Id") || "").toLowerCase().split(".");
-  return { device: ID_RE.test(dev) ? dev : "", fp: ID_RE.test(fp) ? fp : "" };
+  const [dev = "", fp = "", hw = ""] = String(req.headers.get("X-Rx-Id") || "").toLowerCase().split(".");
+  return { device: ID_RE.test(dev) ? dev : "", fp: ID_RE.test(fp) ? fp : "", hw: ID_RE.test(hw) ? hw : "" };
 }
 
 // Small per-isolate cache so a burst of requests doesn't hit the database every time.
@@ -30,15 +30,15 @@ const CACHE_MS = 30 * 1000;
 /** True when this request comes from a banned IP, browser or computer. */
 export async function isBanned(env, req) {
   const ip = normIp(req.headers.get("CF-Connecting-IP"));
-  const { device, fp } = clientMarks(req);
-  const key = `${ip}|${device}|${fp}`;
+  const { device, fp, hw } = clientMarks(req);
+  const key = `${ip}|${device}|${fp}|${hw}`;
   const hit = cache.get(key);
   if (hit && hit.at > Date.now() - CACHE_MS) return hit.banned;
   let banned = false;
   try {
     const row = await env.DB.prepare(
-      "SELECT 1 FROM bans WHERE (kind = 'ip' AND value = ?) OR (kind = 'device' AND value = ?) OR (kind = 'fp' AND value = ?) LIMIT 1",
-    ).bind(ip || "-", device || "-", fp || "-").first();
+      "SELECT 1 FROM bans WHERE (kind = 'ip' AND value = ?) OR (kind = 'device' AND value = ?) OR (kind = 'fp' AND value = ?) OR (kind = 'hw' AND value = ?) LIMIT 1",
+    ).bind(ip || "-", device || "-", fp || "-", hw || "-").first();
     banned = !!row;
   } catch { /* table missing before setup: nobody is banned */ }
   if (cache.size > 5000) cache.clear();
@@ -48,9 +48,9 @@ export async function isBanned(env, req) {
 
 /** Remember which browser / computer a signed-in user uses (at most once an hour per value). */
 export async function noteMarks(env, req, userId) {
-  const { device, fp } = clientMarks(req);
+  const { device, fp, hw } = clientMarks(req);
   const now = Date.now();
-  for (const [kind, value] of [["device", device], ["fp", fp]]) {
+  for (const [kind, value] of [["device", device], ["fp", fp], ["hw", hw]]) {
     if (!value) continue;
     try {
       await env.DB.prepare(`INSERT INTO device_marks (user_id, kind, value, last_seen) VALUES (?, ?, ?, ?)
@@ -62,14 +62,14 @@ export async function noteMarks(env, req, userId) {
 
 // Everything known about a group of users: IPs (log-ins + sign-up), browser ids, fingerprints.
 async function marksOf(env, ids) {
-  if (!ids.length) return { ip: new Set(), device: new Set(), fp: new Set() };
+  if (!ids.length) return { ip: new Set(), device: new Set(), fp: new Set(), hw: new Set() };
   const q = ids.map(() => "?").join(",");
   const [sess, signup, marks] = await Promise.all([
     env.DB.prepare(`SELECT ip FROM device_sessions WHERE user_id IN (${q})`).bind(...ids).all(),
     env.DB.prepare(`SELECT ip, device_id FROM signup_meta WHERE user_id IN (${q})`).bind(...ids).all().catch(() => ({ results: [] })),
     env.DB.prepare(`SELECT kind, value FROM device_marks WHERE user_id IN (${q})`).bind(...ids).all().catch(() => ({ results: [] })),
   ]);
-  const out = { ip: new Set(), device: new Set(), fp: new Set() };
+  const out = { ip: new Set(), device: new Set(), fp: new Set(), hw: new Set() };
   for (const r of [...sess.results, ...signup.results]) { const ip = normIp(r.ip); if (ip) out.ip.add(ip); }
   for (const r of signup.results) if (r.device_id) out.device.add(r.device_id);
   for (const r of marks.results) out[r.kind]?.add(r.value);
@@ -104,17 +104,17 @@ export async function banAdminRoute(req, env, path, admin, h) {
     const mine = await marksOf(env, group);
     const safe = await marksOf(env, await adminIds(env, isAdmin));
     const pick = (k) => [...mine[k]].filter((v) => !safe[k].has(v));
-    const plan = { ip: pick("ip"), device: pick("device"), fp: pick("fp") };
-    const skipped = (mine.ip.size - plan.ip.length) + (mine.device.size - plan.device.length) + (mine.fp.size - plan.fp.length);
+    const plan = { ip: pick("ip"), device: pick("device"), fp: pick("fp"), hw: pick("hw") };
+    const skipped = ["ip", "device", "fp", "hw"].reduce((n, k) => n + mine[k].size - plan[k].length, 0);
 
     if (req.method === "GET") {
       const { results } = await env.DB.prepare(`SELECT username FROM users WHERE id IN (${group.map(() => "?").join(",")})`).bind(...group).all();
       const banned = !!(await env.DB.prepare(`SELECT 1 FROM bans WHERE user_id IN (${group.map(() => "?").join(",")}) LIMIT 1`).bind(...group).first());
-      return json({ banned, accounts: results.map((r) => `${r.username}@${env.MAIL_DOMAIN}`), ips: plan.ip, devices: plan.device.length, computers: plan.fp.length, skipped });
+      return json({ banned, accounts: results.map((r) => `${r.username}@${env.MAIL_DOMAIN}`), ips: plan.ip, devices: plan.device.length, computers: plan.fp.length, hardware: plan.hw.length, skipped });
     }
     if (req.method === "POST") {
       const now = Date.now();
-      const rows = [...plan.ip.map((v) => ["ip", v]), ...plan.device.map((v) => ["device", v]), ...plan.fp.map((v) => ["fp", v])];
+      const rows = [...plan.ip.map((v) => ["ip", v]), ...plan.device.map((v) => ["device", v]), ...plan.fp.map((v) => ["fp", v]), ...plan.hw.map((v) => ["hw", v])];
       for (const [kind, value] of rows) {
         await env.DB.prepare("INSERT OR REPLACE INTO bans (kind, value, user_id, created_at) VALUES (?, ?, ?, ?)").bind(kind, value, id, now).run();
       }
@@ -123,8 +123,8 @@ export async function banAdminRoute(req, env, path, admin, h) {
         await env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(uid).run();
       }
       cache.clear();
-      log("admin", "🚫 חסימה מלאה (IP + מכשיר)", { "מנהל": admin.email, "משתמש": `${target.username}@${env.MAIL_DOMAIN}`, "כתובות": group.length, "IP": plan.ip.length, "דפדפנים": plan.device.length, "מחשבים": plan.fp.length });
-      return json({ ok: true, ips: plan.ip.length, devices: plan.device.length, computers: plan.fp.length, accounts: group.length });
+      log("admin", "🚫 חסימה מלאה (IP + מכשיר)", { "מנהל": admin.email, "משתמש": `${target.username}@${env.MAIL_DOMAIN}`, "כתובות": group.length, "IP": plan.ip.length, "דפדפנים": plan.device.length, "טביעות": plan.fp.length, "HWID": plan.hw.length });
+      return json({ ok: true, ips: plan.ip.length, devices: plan.device.length, computers: plan.fp.length, hardware: plan.hw.length, accounts: group.length });
     }
     if (req.method === "DELETE") {
       const q = group.map(() => "?").join(",");

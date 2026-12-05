@@ -188,7 +188,7 @@ const demo = {
   async banPreview(id) {
     await delay(200);
     const u = load().users.find((x) => x.id === id);
-    return { banned: !!u?.banned, accounts: [u?.email].filter(Boolean), ips: ["85.130.12.44", "2a0d:6fc0:1a2b:3c4d::/64"], devices: 1, computers: 2, skipped: 0 };
+    return { banned: !!u?.banned, accounts: [u?.email].filter(Boolean), ips: ["85.130.12.44", "2a0d:6fc0:1a2b:3c4d::/64"], devices: 1, computers: 2, hardware: 1, skipped: 0 };
   },
   async ban(id) {
     const s = load(); const u = s.users.find((x) => x.id === id);

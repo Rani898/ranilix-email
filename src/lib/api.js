@@ -32,9 +32,9 @@ export function checkFiles(files) {
   return null;
 }
 
-// "<browser id>.<computer fingerprint>" sent with every request, so a full ban can't be dodged by a new account.
+// "<browser id>.<browser fingerprint>.<hardware id>" sent with every request, so a full ban can't be dodged by a new account.
 let clientIdP = null;
-const clientId = () => (clientIdP ||= fingerprint().then((fp) => [deviceId(), fp].filter(Boolean).join(".")).catch(() => ""));
+const clientId = () => (clientIdP ||= Promise.all([fingerprint(), hardwareId()]).then(([fp, hw]) => [deviceId() || "", fp || "", hw || ""].join(".").replace(/\.+$/, "")).catch(() => ""));
 
 export async function request(path, { method = "GET", body, form, auth = false, raw = false, headers: extra = {} } = {}) {
   const headers = { ...extra };
@@ -630,6 +630,31 @@ async function fingerprint() {
     const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
     return Array.from(new Uint8Array(buf).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
   } catch { return undefined; }
+}
+
+// "Hardware id": the same for one computer in every browser (Chrome, Edge, Firefox…), even after clearing data.
+// Built from the graphics card model, CPU cores, screen size, OS and time zone. Websites can't read the real
+// Windows HWID, so this is the closest thing. Phones and generic graphics chips are skipped: too many identical
+// devices share those, and banning one would block strangers.
+async function hardwareId() {
+  try {
+    const ua = navigator.userAgent;
+    const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
+    if (mobile) return "";
+    const os = /Windows/i.test(ua) ? "win" : /Mac OS X|Macintosh/i.test(ua) ? "mac" : /CrOS/i.test(ua) ? "cros" : /Linux/i.test(ua) ? "linux" : "other";
+    const gl = document.createElement("canvas").getContext("webgl") || document.createElement("canvas").getContext("experimental-webgl");
+    if (!gl) return "";
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    let gpu = String((ext && gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) || gl.getParameter(gl.RENDERER) || "").toLowerCase();
+    const angle = gpu.match(/angle \([^,]*,\s*(.+?)(?:\s*\(0x[0-9a-f]+\))?\s*(?:direct3d|opengl|vulkan|metal|,|\)$)/);
+    if (angle) gpu = angle[1];
+    gpu = gpu.replace(/\(r\)|\(tm\)|\/pcie\/sse2|opengl engine|direct3d.*$|\bgraphics\b|\bseries\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+    if (!gpu || /^(apple gpu|apple m\d|mali|adreno|powervr|webkit|mesa)/.test(gpu) || /swiftshader|llvmpipe|software|basic render/.test(gpu)) return "";
+    const sc = window.screen;
+    const raw = ["hw1", os, gpu, navigator.hardwareConcurrency || 0, Math.max(sc.width, sc.height), Math.min(sc.width, sc.height), sc.colorDepth, browserTimeZone()].join("|");
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
+    return Array.from(new Uint8Array(buf).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+  } catch { return ""; }
 }
 
 // Unlocked Drive folders for this tab only (sessionStorage): closing the tab locks them again.
