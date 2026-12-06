@@ -2,11 +2,26 @@
 // it answers "not found" to anyone who isn't listed in ADMIN_USERS.
 // In demo mode (no server) everything runs on sample data kept in this browser.
 
-import { BRAND, DEMO_MODE } from "../config.js";
+import { API_URL, BRAND, DEMO_MODE } from "../config.js";
 import { ApiError, request } from "./api.js";
 import { getSession } from "./session.js";
 import { loadMailbox, saveMailbox } from "./mailbox.js";
 import * as supportDemo from "./supportDemo.js";
+
+const MB_ = 1024 * 1024;
+const kindOf = (mime = "") => (/^image\//.test(mime) ? "images" : /^video\//.test(mime) ? "videos" : /^audio\//.test(mime) ? "audio"
+  : /zip|rar|7z|tar|compressed/.test(mime) ? "archives" : /pdf|^text\/|word|sheet|presentation|document/.test(mime) ? "docs" : "other");
+let demoFiles = null;
+function demoDriveFiles() {
+  if (demoFiles) return demoFiles;
+  const owners = ["maya", "avi", "noa", "tal", "yossi", "dana", "omer"];
+  const names = [["vacation-2026.mp4", "video/mp4", 640], ["wedding-photos.zip", "application/zip", 310], ["CV-final.pdf", "application/pdf", 1.2], ["IMG_4821.jpg", "image/jpeg", 4.1],
+    ["minecraft-server-backup.rar", "application/x-rar-compressed", 220], ["song-demo.mp3", "audio/mpeg", 7.4], ["budget.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", 0.3],
+    ["screen-recording.mov", "video/quicktime", 180], ["logo.png", "image/png", 0.8], ["school-project.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 2.2],
+    ["fivem-resources.7z", "application/x-7z-compressed", 95], ["birthday.mp4", "video/mp4", 72], ["notes.txt", "text/plain", 0.01], ["game-clip.mp4", "video/mp4", 55], ["scan.pdf", "application/pdf", 3.3]];
+  demoFiles = names.map(([name, mime, mb], i) => ({ id: i + 1, name, mime, size: Math.round(mb * MB_), createdAt: Date.now() - i * 7.3 * 3600e3, shared: i % 4 === 0, downloads: i % 4 === 0 ? (i * 7) % 40 : 0, userId: (i % owners.length) + 2, owner: `${owners[i % owners.length]}@${BRAND.domain}` }));
+  return demoFiles;
+}
 
 /* ---------------- Live ---------------- */
 
@@ -29,6 +44,13 @@ const live = {
   setReportStatus: (id, status) => request(`/api/admin/reports/${id}`, { method: "PUT", body: { status }, auth: true }),
   deleteReport: (id) => request(`/api/admin/reports/${id}`, { method: "DELETE", auth: true }),
   reportImages: (id) => request(`/api/admin/reports/${id}/images`, { auth: true }),
+  driveStats: () => request("/api/admin/drive/stats", { auth: true }),
+  driveUsers: () => request("/api/admin/drive/users", { auth: true }),
+  driveFiles: ({ q = "", filter = "all", sort = "size", user = 0, offset = 0 } = {}) =>
+    request(`/api/admin/drive/files?${new URLSearchParams({ q, filter, sort, user: String(user || ""), offset: String(offset) })}`, { auth: true }),
+  driveFileLink: async (id) => `${API_URL}${(await request(`/api/admin/drive/files/${id}/link`, { method: "POST", auth: true })).path}`,
+  driveUnshare: (id) => request(`/api/admin/drive/files/${id}/unshare`, { method: "POST", auth: true }),
+  driveDelete: (id) => request(`/api/admin/drive/files/${id}`, { method: "DELETE", auth: true }),
   banPreview: (id) => request(`/api/admin/users/${id}/ban`, { auth: true }),
   ban: (id) => request(`/api/admin/users/${id}/ban`, { method: "POST", auth: true }),
   unban: (id) => request(`/api/admin/users/${id}/ban`, { method: "DELETE", auth: true }),
@@ -185,6 +207,35 @@ const demo = {
   supportOnline: (online) => supportDemo.adminSetOnline(online),
   supportAi: async (ai) => ({ ai, aiReady: false }),
   async reportImages() { return { images: [] }; },
+  async driveStats() {
+    await delay(200);
+    const f = demoDriveFiles();
+    const sum = (a) => a.reduce((n, x) => n + x.size, 0);
+    const kinds = {};
+    for (const x of f) { const k = kindOf(x.mime); kinds[k] = { n: (kinds[k]?.n || 0) + 1, bytes: (kinds[k]?.bytes || 0) + x.size }; }
+    return { backend: "r2", capacity: 500 * 1024 ** 3, maxFile: 5 * 1024 ** 3, defaultMb: 100, used: sum(f), files: f.length, folders: 9, owners: new Set(f.map((x) => x.owner)).size,
+      shared: f.filter((x) => x.shared).length, downloads: f.reduce((n, x) => n + x.downloads, 0), uploadsInProgress: 1, today: { files: 3, bytes: 41 * MB_ }, kinds };
+  },
+  async driveUsers() {
+    await delay(150);
+    const by = {};
+    for (const x of demoDriveFiles()) { const u = (by[x.owner] ||= { id: x.userId, email: x.owner, used: 0, files: 0, shared: 0, last: 0, quota: 100 * MB_ }); u.used += x.size; u.files++; u.shared += x.shared ? 1 : 0; u.last = Math.max(u.last, x.createdAt); }
+    return { users: Object.values(by).sort((a, b) => b.used - a.used) };
+  },
+  async driveFiles({ q = "", filter = "all", sort = "size", user = 0 } = {}) {
+    await delay(150);
+    let f = demoDriveFiles();
+    if (q) f = f.filter((x) => (x.name + x.owner).toLowerCase().includes(q.toLowerCase()));
+    if (user) f = f.filter((x) => x.userId === user);
+    if (filter === "shared") f = f.filter((x) => x.shared);
+    else if (filter === "big") f = f.filter((x) => x.size >= 50 * MB_);
+    else if (filter !== "all") f = f.filter((x) => kindOf(x.mime) === filter);
+    f.sort(sort === "new" ? (a, b) => b.createdAt - a.createdAt : (a, b) => b.size - a.size);
+    return { total: f.length, files: f.slice(0, 50) };
+  },
+  async driveFileLink() { return "#"; },
+  async driveUnshare(id) { const s = demoDriveFiles(); const x = s.find((y) => y.id === id); if (x) x.shared = false; return { ok: true }; },
+  async driveDelete(id) { const s = demoDriveFiles(); const i = s.findIndex((y) => y.id === id); if (i >= 0) s.splice(i, 1); return { ok: true }; },
   async banPreview(id) {
     await delay(200);
     const u = load().users.find((x) => x.id === id);

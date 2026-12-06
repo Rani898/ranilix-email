@@ -12,6 +12,13 @@ import {
   ExternalLink,
   ImagePlus,
   ArrowLeft,
+  Archive,
+  File as FileIcon,
+  FileText,
+  Film,
+  Image as ImageIcon,
+  Link2Off,
+  Music,
   Check,
   Copy,
   Eye,
@@ -63,6 +70,7 @@ const TABS = [
   { id: "overview", icon: LayoutDashboard },
   { id: "advisor", icon: Compass },
   { id: "users", icon: Users },
+  { id: "drive", icon: HardDrive },
   { id: "broadcast", icon: Megaphone },
   { id: "support", icon: LifeBuoy },
   { id: "reports", icon: Flag },
@@ -1295,6 +1303,225 @@ function UsersTab({ toast }) {
   );
 }
 
+/* ---------- Drive ---------- */
+
+const DRIVE_KINDS = [
+  { id: "videos", icon: Film, color: "bg-rose-500" },
+  { id: "images", icon: ImageIcon, color: "bg-sky-500" },
+  { id: "archives", icon: Archive, color: "bg-amber-500" },
+  { id: "docs", icon: FileText, color: "bg-emerald-500" },
+  { id: "audio", icon: Music, color: "bg-violet-500" },
+  { id: "other", icon: FileIcon, color: "bg-slate-400" },
+];
+const kindOfMime = (mime = "") => (/^image\//.test(mime) ? "images" : /^video\//.test(mime) ? "videos" : /^audio\//.test(mime) ? "audio"
+  : /zip|rar|7z|tar|compressed/.test(mime) ? "archives" : /pdf|^text\/|word|sheet|presentation|document/.test(mime) ? "docs" : "other");
+
+function DriveStat({ icon: Icon, label, value, sub, tone = "bg-brand-50 text-brand-700" }) {
+  return (
+    <Card className="p-4">
+      <div className="flex items-center gap-3">
+        <span className={`grid h-10 w-10 place-items-center rounded-xl ${tone}`}><Icon className="h-5 w-5" aria-hidden="true" /></span>
+        <div className="min-w-0">
+          <p className="text-xs font-semibold text-slate-500">{label}</p>
+          <p className="truncate text-xl font-extrabold tabular-nums text-slate-900"><bdi dir="ltr">{value}</bdi></p>
+        </div>
+      </div>
+      {sub && <div className="mt-3 text-xs text-slate-500">{sub}</div>}
+    </Card>
+  );
+}
+
+function DriveTab({ toast }) {
+  const { t } = useI18n();
+  const f = useFormatters();
+  const errorText = useErrorText();
+  const d = (k, vars) => t(`admin.drive.${k}`, vars);
+  const [stats, setStats] = useState(null);
+  const [people, setPeople] = useState(null);
+  const [files, setFiles] = useState(null);
+  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [sort, setSort] = useState("size");
+  const [owner, setOwner] = useState(null); // { id, email }
+  const [confirm, setConfirm] = useState(null); // file to delete
+  const [quotaFor, setQuotaFor] = useState(null);
+  const [error, setError] = useState("");
+
+  const loadTop = useCallback(() => {
+    adminApi.driveStats().then(setStats).catch((e) => setError(errorText(e)));
+    adminApi.driveUsers().then((r) => setPeople(r.users)).catch(() => setPeople([]));
+  }, [errorText]);
+  const loadFiles = useCallback((append = false, offset = 0) => {
+    adminApi.driveFiles({ q, filter, sort, user: owner?.id || 0, offset })
+      .then((r) => setFiles((prev) => (append && prev ? { total: r.total, files: [...prev.files, ...r.files] } : r)))
+      .catch((e) => setError(errorText(e)));
+  }, [q, filter, sort, owner, errorText]);
+  useEffect(() => { loadTop(); }, [loadTop]);
+  useEffect(() => { const tm = setTimeout(() => loadFiles(), 250); return () => clearTimeout(tm); }, [loadFiles]);
+
+  const open = async (file) => {
+    try { window.open(await adminApi.driveFileLink(file.id), "_blank", "noopener"); } catch (e) { toast(errorText(e)); }
+  };
+  const unshare = async (file) => {
+    try { await adminApi.driveUnshare(file.id); toast(d("unsharedToast", { name: file.name })); loadFiles(); loadTop(); } catch (e) { toast(errorText(e)); }
+  };
+  const remove = async () => {
+    const file = confirm;
+    try { await adminApi.driveDelete(file.id); setConfirm(null); toast(d("deletedToast", { name: file.name })); loadFiles(); loadTop(); } catch (e) { toast(errorText(e)); }
+  };
+
+  const pct = stats?.capacity ? Math.min(100, (stats.used / stats.capacity) * 100) : 0;
+  const kindTotal = stats ? Object.values(stats.kinds || {}).reduce((n, k) => n + k.bytes, 0) : 0;
+
+  return (
+    <div className="space-y-5">
+      <PageHeader title={d("title")} subtitle={d("subtitle")} />
+      {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
+      {!stats ? <Spinner /> : (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <DriveStat icon={HardDrive} label={d("used")} value={formatBytes(stats.used)}
+              sub={<>
+                <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full ${pct > 85 ? "bg-rose-500" : pct > 60 ? "bg-amber-500" : "bg-brand-600"}`} style={{ width: `${Math.max(pct, 1)}%` }} /></div>
+                <p className="mt-1.5">{d("of", { cap: <bdi dir="ltr">{formatBytes(stats.capacity)}</bdi>, pct: pct < 1 ? pct.toFixed(2) : Math.round(pct) })} · {stats.backend === "r2" ? "Cloudflare R2" : "KV"}</p>
+              </>} />
+            <DriveStat icon={FileIcon} label={d("files")} value={f.num(stats.files)} tone="bg-emerald-50 text-emerald-700"
+              sub={d("filesSub", { folders: f.num(stats.folders), people: f.num(stats.owners) })} />
+            <DriveStat icon={Link2} label={d("shared")} value={f.num(stats.shared)} tone="bg-violet-50 text-violet-700"
+              sub={d("sharedSub", { n: f.num(stats.downloads) })} />
+            <DriveStat icon={ArrowUpRight} label={d("today")} value={f.num(stats.today.files)} tone="bg-amber-50 text-amber-700"
+              sub={<>{d("todaySub", { size: <bdi dir="ltr">{formatBytes(stats.today.bytes)}</bdi> })}{stats.uploadsInProgress > 0 && <> · {d("uploading", { n: stats.uploadsInProgress })}</>}</>} />
+          </div>
+
+          <Card className="p-5">
+            <h2 className="font-bold text-slate-900">{d("byType")}</h2>
+            <div className="mt-3 flex h-4 overflow-hidden rounded-full bg-slate-100">
+              {DRIVE_KINDS.map(({ id, color }) => {
+                const b = stats.kinds?.[id]?.bytes || 0;
+                return b ? <div key={id} className={color} style={{ width: `${(b / (kindTotal || 1)) * 100}%` }} title={t(`admin.drive.kinds.${id}`)} /> : null;
+              })}
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+              {DRIVE_KINDS.map(({ id, icon: Icon, color }) => (
+                <button key={id} type="button" onClick={() => setFilter(filter === id ? "all" : id)}
+                  className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-start transition ${filter === id ? "border-brand-500 bg-brand-50" : "border-slate-200 hover:border-brand-300"}`}>
+                  <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${color}`} aria-hidden="true" />
+                  <Icon className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold text-slate-800">{t(`admin.drive.kinds.${id}`)}</span>
+                    <span className="block text-xs text-slate-500"><bdi dir="ltr">{formatBytes(stats.kinds?.[id]?.bytes || 0)}</bdi> · {f.num(stats.kinds?.[id]?.n || 0)}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </Card>
+        </>
+      )}
+
+      <div className="grid items-start gap-5 xl:grid-cols-[360px_minmax(0,1fr)]">
+        <Card className="overflow-hidden">
+          <h2 className="border-b border-slate-100 px-4 py-3 font-bold text-slate-900">{d("topUsers")}</h2>
+          {!people ? <Spinner /> : people.length === 0 ? <p className="px-4 py-10 text-center text-sm text-slate-500">{d("noUsers")}</p> : (
+            <ul className="max-h-[620px] divide-y divide-slate-100 overflow-y-auto">
+              {people.map((u) => {
+                const p = u.quota ? Math.min(100, (u.used / u.quota) * 100) : 0;
+                const on = owner?.id === u.id;
+                return (
+                  <li key={u.id} className={on ? "bg-brand-50" : ""}>
+                    <div className="flex items-center gap-3 px-4 py-3">
+                      <button type="button" onClick={() => setOwner(on ? null : { id: u.id, email: u.email })} className="min-w-0 flex-1 text-start">
+                        <span dir="ltr" className="block truncate text-sm font-semibold text-slate-900 rtl:text-right">{u.email}</span>
+                        <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-slate-100"><span className={`block h-full rounded-full ${p > 85 ? "bg-rose-500" : p > 60 ? "bg-amber-500" : "bg-brand-600"}`} style={{ width: `${Math.max(p, 2)}%` }} /></span>
+                        <span className="mt-1 block text-xs text-slate-500"><bdi dir="ltr">{formatBytes(u.used)} / {u.admin ? "∞" : formatBytes(u.quota)}</bdi> · {d("nFiles", { n: f.num(u.files) })}{u.shared ? ` · ${d("nShared", { n: u.shared })}` : ""}</span>
+                      </button>
+                      {!u.admin && (
+                        <button type="button" onClick={() => setQuotaFor(u)} aria-label={d("changeQuota")} title={d("changeQuota")}
+                          className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-brand-700"><HardDrive className="h-4 w-4" /></button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Card>
+
+        <Card className="overflow-hidden">
+          <div className="space-y-3 border-b border-slate-100 p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-300 bg-surface px-3 focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-brand-100">
+                <Search className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={d("search")} aria-label={d("search")} className="w-full bg-transparent py-2.5 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none" />
+              </label>
+              <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label={d("sort")}
+                className="rounded-xl border border-slate-300 bg-surface px-3 py-2.5 text-sm font-semibold text-slate-700 focus:border-brand-500 focus:outline-none">
+                <option value="size">{d("sortSize")}</option>
+                <option value="new">{d("sortNew")}</option>
+              </select>
+            </div>
+            <div className="-mx-1 flex gap-2 overflow-x-auto px-1">
+              {["all", "shared", "big"].map((k) => (
+                <button key={k} type="button" onClick={() => setFilter(k)} aria-pressed={filter === k}
+                  className={`shrink-0 rounded-full border px-3.5 py-1.5 text-sm font-semibold transition ${filter === k ? "border-brand-600 bg-brand-600 text-white" : "border-slate-200 bg-surface text-slate-700 hover:border-brand-300"}`}>
+                  {d(`filters.${k}`)}
+                </button>
+              ))}
+              {!["all", "shared", "big"].includes(filter) && (
+                <button type="button" onClick={() => setFilter("all")} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-brand-600 bg-brand-600 px-3.5 py-1.5 text-sm font-semibold text-white">
+                  {t(`admin.drive.kinds.${filter}`)} <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+              {owner && (
+                <button type="button" onClick={() => setOwner(null)} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-violet-300 bg-violet-50 px-3.5 py-1.5 text-sm font-semibold text-violet-800">
+                  <bdi dir="ltr">{owner.email}</bdi> <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+          {!files ? <Spinner /> : files.files.length === 0 ? <p className="px-4 py-16 text-center text-slate-500">{d("noFiles")}</p> : (
+            <ul className="divide-y divide-slate-100">
+              {files.files.map((file) => {
+                const kind = DRIVE_KINDS.find((k) => k.id === kindOfMime(file.mime)) || DRIVE_KINDS[5];
+                const Icon = kind.icon;
+                return (
+                  <li key={file.id} className="flex items-center gap-3 px-4 py-3">
+                    <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl text-white ${kind.color}`}><Icon className="h-5 w-5" aria-hidden="true" /></span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-slate-900"><bdi dir="auto">{file.name}</bdi></p>
+                      <p className="mt-0.5 truncate text-xs text-slate-500">
+                        <button type="button" onClick={() => setOwner({ id: file.userId, email: file.owner })} className="hover:text-brand-700 hover:underline"><bdi dir="ltr">{file.owner}</bdi></button>
+                        {" · "}<bdi dir="ltr">{formatBytes(file.size)}</bdi>{" · "}{f.relative(file.createdAt)}
+                      </p>
+                    </div>
+                    {file.shared && <span className="hidden shrink-0 items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-xs font-bold text-violet-700 sm:inline-flex"><Link2 className="h-3.5 w-3.5" />{d("downloads", { n: file.downloads })}</span>}
+                    <div className="flex shrink-0 items-center">
+                      <button type="button" onClick={() => open(file)} aria-label={d("open")} title={d("open")} className="grid h-9 w-9 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-brand-700"><Eye className="h-4 w-4" /></button>
+                      {file.shared && <button type="button" onClick={() => unshare(file)} aria-label={d("unshare")} title={d("unshare")} className="grid h-9 w-9 place-items-center rounded-lg text-slate-500 hover:bg-violet-50 hover:text-violet-700"><Link2Off className="h-4 w-4" /></button>}
+                      <button type="button" onClick={() => setConfirm(file)} aria-label={d("delete")} title={d("delete")} className="grid h-9 w-9 place-items-center rounded-lg text-slate-500 hover:bg-rose-50 hover:text-rose-600"><Trash2 className="h-4 w-4" /></button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {files && files.files.length < files.total && (
+            <div className="border-t border-slate-200 p-3 text-center"><Button variant="ghost" onClick={() => loadFiles(true, files.files.length)}>{d("more", { n: f.num(files.total - files.files.length) })}</Button></div>
+          )}
+          <p className="border-t border-slate-100 px-4 py-2.5 text-xs text-slate-500">{d("auditNote")}</p>
+        </Card>
+      </div>
+
+      {confirm && (
+        <Modal tone="danger" title={d("deleteTitle")} onClose={() => setConfirm(null)}
+          footer={<><Button variant="ghost" onClick={() => setConfirm(null)}>{t("admin.users.cancel")}</Button><Button variant="danger" onClick={remove}><Trash2 className="h-4 w-4" />{d("delete")}</Button></>}>
+          <p>{d("deleteText", { name: <bdi dir="auto" className="font-semibold">{confirm.name}</bdi>, owner: <bdi dir="ltr">{confirm.owner}</bdi>, size: <bdi dir="ltr">{formatBytes(confirm.size)}</bdi> })}</p>
+        </Modal>
+      )}
+      {quotaFor && <DriveQuotaModal user={{ id: quotaFor.id, email: quotaFor.email, drive: { used: quotaFor.used, quota: quotaFor.quota } }} onClose={() => setQuotaFor(null)} onDone={() => { setQuotaFor(null); toast(t("admin.users.driveDone", { email: quotaFor.email })); loadTop(); }} />}
+    </div>
+  );
+}
+
 /* ---------- Reports ---------- */
 
 const REPORT_TONE = {
@@ -1894,6 +2121,7 @@ export default function Admin() {
           {!staffOnly && tab === "overview" && <Overview go={go} name={name} />}
           {!staffOnly && tab === "advisor" && <AdvisorTab />}
           {!staffOnly && tab === "users" && <UsersTab toast={toast} />}
+          {!staffOnly && tab === "drive" && <DriveTab toast={toast} />}
           {!staffOnly && tab === "broadcast" && <BroadcastTab toast={toast} />}
           {!staffOnly && tab === "settings" && <SettingsTab toast={toast} />}
           {!staffOnly && tab === "look" && <LookTab toast={toast} />}

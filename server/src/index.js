@@ -8,7 +8,7 @@ import PostalMime from "postal-mime";
 import { Buffer } from "node:buffer";
 import { googleRoute } from "./google.js";
 import { supportAdminRoute, supportRoute } from "./support.js";
-import { MAX_CAP_GB, deleteAllDrive, deviceOf, driveCleanup, driveBackend, driveDefaultMb, driveRoute, driveShareRoute, maxQuotaBytes, quotaOf, siteUsed } from "./drive.js";
+import { MAX_CAP_GB, deleteAllDrive, deviceOf, driveCleanup, driveBackend, driveAdminRoute, driveDefaultMb, driveRoute, driveShareRoute, maxQuotaBytes, quotaOf, siteUsed } from "./drive.js";
 import { TEMP_PREFIX_RE, autoReplyActive, getAutoReply, maybeAutoReply, saveAutoReply, tempAllowed, tempOwner, tempRoute } from "./extras.js";
 import { notifyUser, validPushEndpoint, vapidPublicKey } from "./push.js";
 import { getSkin, skinPublicRoute, skinRoute } from "./skin.js";
@@ -1124,6 +1124,8 @@ async function route(req, env, log) {
     }
     const banned = await banAdminRoute(req, env, path, user, { json, HttpError, isAdmin, log });
     if (banned) return banned;
+    const driveAdmin = await driveAdminRoute(req, env, path, url, user, { json, HttpError, log, randomHex, isAdmin });
+    if (driveAdmin) return driveAdmin;
     const abuse = await abuseAdminRoute(req, env, path, url, user, { json, HttpError, isAdmin, deleteUserCompletely, log });
     if (abuse) return abuse;
     return adminRoute(req, env, user, path, url, log);

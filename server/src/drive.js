@@ -930,3 +930,110 @@ export async function driveCleanup(env) {
     await env.DB.prepare("DELETE FROM drive_uploads WHERE id = ?").bind(r.id).run();
   }
 }
+
+/* ---------- Admin: the Drive panel ---------- */
+
+const KIND_SQL = `CASE
+  WHEN mime LIKE 'image/%' THEN 'images'
+  WHEN mime LIKE 'video/%' THEN 'videos'
+  WHEN mime LIKE 'audio/%' THEN 'audio'
+  WHEN mime LIKE '%zip%' OR mime LIKE '%rar%' OR mime LIKE '%7z%' OR mime LIKE '%tar%' OR mime LIKE '%compressed%' THEN 'archives'
+  WHEN mime LIKE 'application/pdf' OR mime LIKE 'text/%' OR mime LIKE '%word%' OR mime LIKE '%sheet%' OR mime LIKE '%presentation%' OR mime LIKE '%document%' THEN 'docs'
+  ELSE 'other' END`;
+
+/** /api/admin/drive* (full admins only). Returns null when the path isn't ours. */
+export async function driveAdminRoute(req, env, path, url, admin, h) {
+  const { json, HttpError, log, randomHex, isAdmin } = h;
+  if (!path.startsWith("/api/admin/drive")) return null;
+  const email = (u) => (u ? `${u}@${env.MAIL_DOMAIN}` : "?");
+
+  if (path === "/api/admin/drive/stats" && req.method === "GET") {
+    const backend = await driveBackend(env);
+    const [tot, kinds, shared, owners, uploads, day] = await Promise.all([
+      env.DB.prepare("SELECT COALESCE(SUM(CASE WHEN is_folder = 0 THEN size END), 0) AS bytes, SUM(is_folder = 0) AS files, SUM(is_folder = 1) AS folders FROM drive_files").first(),
+      env.DB.prepare(`SELECT ${KIND_SQL} AS kind, COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM drive_files WHERE is_folder = 0 GROUP BY kind`).all(),
+      env.DB.prepare("SELECT COUNT(*) AS n, COALESCE((SELECT SUM(downloads) FROM drive_share_stats), 0) AS downloads FROM drive_files WHERE share_token IS NOT NULL").first(),
+      env.DB.prepare("SELECT COUNT(DISTINCT user_id) AS n FROM drive_files WHERE is_folder = 0").first(),
+      env.DB.prepare("SELECT COUNT(*) AS n FROM drive_uploads").first(),
+      env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM drive_files WHERE is_folder = 0 AND created_at > ?").bind(Date.now() - 86400000).first(),
+    ]);
+    return json({
+      backend: backend.kind, capacity: backend.capacity, maxFile: backend.maxFile, defaultMb: await driveDefaultMb(env),
+      used: tot.bytes, files: tot.files || 0, folders: tot.folders || 0, owners: owners.n, shared: shared.n, downloads: shared.downloads,
+      uploadsInProgress: uploads.n, today: { files: day.n, bytes: day.bytes },
+      kinds: Object.fromEntries(kinds.results.map((r) => [r.kind, { n: r.n, bytes: r.bytes }])),
+    });
+  }
+
+  if (path === "/api/admin/drive/users" && req.method === "GET") {
+    const { results } = await env.DB.prepare(`SELECT f.user_id, u.username, COALESCE(SUM(CASE WHEN f.is_folder = 0 THEN f.size END), 0) AS used,
+        SUM(f.is_folder = 0) AS files, SUM(f.share_token IS NOT NULL) AS shared, MAX(f.updated_at) AS last
+      FROM drive_files f LEFT JOIN users u ON u.id = f.user_id GROUP BY f.user_id ORDER BY used DESC LIMIT 100`).all();
+    const out = [];
+    for (const r of results) {
+      const admin_ = r.username ? isAdmin(env, r.username) : false;
+      out.push({ id: r.user_id, email: email(r.username), used: r.used, files: r.files || 0, shared: r.shared || 0, last: r.last, admin: admin_, quota: await quotaOf(env, r.user_id, admin_) });
+    }
+    return json({ users: out });
+  }
+
+  if (path === "/api/admin/drive/files" && req.method === "GET") {
+    const q = (url.searchParams.get("q") || "").trim().toLowerCase().slice(0, 60);
+    const filter = url.searchParams.get("filter") || "all";
+    const sort = url.searchParams.get("sort") === "new" ? "f.created_at DESC" : "f.size DESC";
+    const userId = Number(url.searchParams.get("user")) || 0;
+    const offset = Math.max(0, Number(url.searchParams.get("offset")) || 0);
+    const where = ["f.is_folder = 0"]; const args = [];
+    if (q) { where.push("(LOWER(f.name) LIKE ? OR LOWER(u.username) LIKE ?)"); args.push(`%${q}%`, `%${q.split("@")[0]}%`); }
+    if (userId) { where.push("f.user_id = ?"); args.push(userId); }
+    if (filter === "shared") where.push("f.share_token IS NOT NULL");
+    if (filter === "big") where.push(`f.size >= ${50 * MB}`);
+    if (["images", "videos", "audio", "archives", "docs", "other"].includes(filter)) { where.push(`${KIND_SQL.replace(/mime/g, "f.mime")} = ?`); args.push(filter); }
+    const sql = `FROM drive_files f LEFT JOIN users u ON u.id = f.user_id LEFT JOIN drive_share_stats s ON s.file_id = f.id WHERE ${where.join(" AND ")}`;
+    const [{ results }, count] = await Promise.all([
+      env.DB.prepare(`SELECT f.id, f.name, f.size, f.mime, f.created_at, f.share_token, f.user_id, u.username, COALESCE(s.downloads, 0) AS downloads ${sql} ORDER BY ${sort} LIMIT 50 OFFSET ?`).bind(...args, offset).all(),
+      env.DB.prepare(`SELECT COUNT(*) AS n ${sql}`).bind(...args).first(),
+    ]);
+    return json({
+      total: count.n,
+      files: results.map((r) => ({ id: r.id, name: r.name, size: r.size, mime: r.mime || "", createdAt: r.created_at, shared: !!r.share_token, downloads: r.downloads, userId: r.user_id, owner: email(r.username) })),
+    });
+  }
+
+  const fm = path.match(/^\/api\/admin\/drive\/files\/(\d+)(\/link|\/unshare)?$/);
+  if (fm) {
+    const item = await env.DB.prepare("SELECT f.*, u.username FROM drive_files f LEFT JOIN users u ON u.id = f.user_id WHERE f.id = ?").bind(Number(fm[1])).first();
+    if (!item) throw new HttpError(404, "Not found.", "drive_not_found");
+    if (fm[2] === "/link" && req.method === "POST") {
+      if (item.is_folder) throw new HttpError(400, "Folders can't be downloaded.", "drive_folder");
+      const token = randomHex(20);
+      await env.DB.prepare("INSERT INTO drive_links (token, file_id, expires_at) VALUES (?, ?, ?)").bind(token, item.id, Date.now() + 15 * 60 * 1000).run();
+      log("admin", "👁️ מנהל פתח קובץ בדרייב", { "מנהל": admin.email, "קובץ": item.name, "של": email(item.username) });
+      return json({ path: `/api/drive/f/${token}` });
+    }
+    if (fm[2] === "/unshare" && req.method === "POST") {
+      await env.DB.prepare("UPDATE drive_files SET share_token = NULL WHERE id = ?").bind(item.id).run();
+      log("admin", "🔗 מנהל ביטל שיתוף בדרייב", { "מנהל": admin.email, "קובץ": item.name, "של": email(item.username) });
+      return json({ ok: true });
+    }
+    if (!fm[2] && req.method === "DELETE") {
+      const ids = item.is_folder ? await subtree(env, item.user_id, item.id) : [item.id];
+      const keys = [];
+      for (let i = 0; i < ids.length; i += 90) {
+        const part = ids.slice(i, i + 90);
+        const marks = part.map(() => "?").join(",");
+        const { results } = await env.DB.prepare(`SELECT storage_key FROM drive_files WHERE is_folder = 0 AND id IN (${marks})`).bind(...part).all();
+        keys.push(...results.map((r) => r.storage_key).filter(Boolean));
+        const { results: covers } = await env.DB.prepare(`SELECT storage_key FROM drive_folder_covers WHERE folder_id IN (${marks})`).bind(...part).all();
+        keys.push(...covers.map((r) => r.storage_key).filter(Boolean));
+        await env.DB.prepare(`DELETE FROM drive_folder_covers WHERE folder_id IN (${marks})`).bind(...part).run();
+        await env.DB.prepare(`DELETE FROM drive_folder_locks WHERE folder_id IN (${marks})`).bind(...part).run().catch(() => {});
+        await env.DB.prepare(`DELETE FROM drive_files WHERE id IN (${marks})`).bind(...part).run();
+      }
+      for (const k of keys) await remove(env, k);
+      log("admin", "🗑️ מנהל מחק קובץ מהדרייב", { "מנהל": admin.email, "קובץ": item.name, "גודל": `${Math.round(item.size / MB)}MB`, "של": email(item.username) });
+      return json({ ok: true });
+    }
+  }
+  return null;
+}
