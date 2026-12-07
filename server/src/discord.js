@@ -730,3 +730,43 @@ export async function discordTagRefresh(env, limit = 40) {
     try { const u = await rest(env, "GET", `/users/${r.discord_id}`); await rememberName(env, u); await noteTag(env, { primary_guild: null, ...u }, guild); } catch { /* next time */ }
   }
 }
+
+/* ---------- Admin: give roles to a member from the site's admin panel ---------- */
+// The bot can only give roles that sit below its own highest role (Discord's rule).
+
+async function botTopPosition(env, guild, roles) {
+  const me = await rest(env, "GET", `/guilds/${guild}/members/${env.DISCORD_APP_ID}`);
+  return Math.max(0, ...me.roles.map((id) => roles.find((r) => r.id === id)?.position || 0));
+}
+
+export async function discordRoleList(env) {
+  const guild = await tagGuild(env);
+  if (!guild) throw new Error("no_guild");
+  const roles = await rest(env, "GET", `/guilds/${guild}/roles`);
+  const top = await botTopPosition(env, guild, roles);
+  return {
+    roles: roles.filter((r) => r.id !== guild)
+      .sort((a, b) => b.position - a.position)
+      .map((r) => ({ id: r.id, name: r.name, color: r.color, admin: (BigInt(r.permissions) & 8n) === 8n, managed: !!r.managed, assignable: !r.managed && r.position < top })),
+  };
+}
+
+export async function discordFindMember(env, query) {
+  const guild = await tagGuild(env);
+  if (!guild) throw new Error("no_guild");
+  const q = String(query || "").trim().replace(/^@/, "");
+  const shape = (m) => ({ id: m.user.id, username: m.user.username, name: m.user.global_name || m.nick || m.user.username, roles: m.roles, avatar: m.user.avatar ? `https://cdn.discordapp.com/avatars/${m.user.id}/${m.user.avatar}.png?size=64` : null });
+  if (/^\d{15,22}$/.test(q)) {
+    try { return { members: [shape(await rest(env, "GET", `/guilds/${guild}/members/${q}`))] }; } catch { return { members: [] }; }
+  }
+  if (q.length < 2) return { members: [] };
+  const list = await rest(env, "GET", `/guilds/${guild}/members/search?query=${encodeURIComponent(q)}&limit=10`);
+  return { members: list.map(shape) };
+}
+
+export async function discordSetRole(env, memberId, roleId, give) {
+  const guild = await tagGuild(env);
+  if (!guild) throw new Error("no_guild");
+  if (!/^\d{15,22}$/.test(String(memberId)) || !/^\d{15,22}$/.test(String(roleId))) throw new Error("bad_id");
+  await rest(env, give ? "PUT" : "DELETE", `/guilds/${guild}/members/${memberId}/roles/${roleId}`);
+}

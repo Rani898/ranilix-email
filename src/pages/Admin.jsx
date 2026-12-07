@@ -1822,6 +1822,96 @@ function DiscordCard({ toast }) {
   );
 }
 
+/** Give or take Discord roles through the bot (e.g. to a new account after losing the old one). */
+function DiscordRolesCard({ toast }) {
+  const { t } = useI18n();
+  const errorText = useErrorText();
+  const r = (k, vars) => t(`admin.discordRoles.${k}`, vars);
+  const [roles, setRoles] = useState(null);
+  const [q, setQ] = useState("");
+  const [found, setFound] = useState(null);
+  const [member, setMember] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => { adminApi.discordRoles().then((d) => setRoles(d.roles)).catch((e) => setError(errorText(e))); }, [errorText]);
+
+  const search = async (e) => {
+    e?.preventDefault();
+    if (q.trim().length < 2) return;
+    setBusy("search"); setError(""); setMember(null);
+    try { setFound((await adminApi.discordMembers(q.trim())).members); } catch (err) { setError(errorText(err)); }
+    setBusy("");
+  };
+  const toggle = async (role) => {
+    const give = !member.roles.includes(role.id);
+    setBusy(role.id); setError("");
+    try {
+      await adminApi.discordMemberRole(member.id, role.id, give, member.username, role.name);
+      setMember((m) => ({ ...m, roles: give ? [...m.roles, role.id] : m.roles.filter((x) => x !== role.id) }));
+      toast(r(give ? "given" : "taken", { role: role.name }));
+    } catch (err) { setError(errorText(err)); }
+    setBusy("");
+  };
+  const hex = (c) => (c ? `#${c.toString(16).padStart(6, "0")}` : "#94a3b8");
+
+  return (
+    <Card className="p-5">
+      <h2 className="font-bold text-slate-900">{r("title")}</h2>
+      <p className="mt-1 text-sm text-slate-500">{r("text")}</p>
+      <form onSubmit={search} className="mt-4 flex gap-2">
+        <input value={q} onChange={(e) => setQ(e.target.value)} dir="auto" placeholder={r("search")} aria-label={r("search")}
+          className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-surface px-3 py-2.5 text-sm text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100" />
+        <Button type="submit" disabled={busy === "search" || q.trim().length < 2}>{busy === "search" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}{r("find")}</Button>
+      </form>
+      <p className="mt-1.5 text-xs text-slate-500">{r("searchHint")}</p>
+
+      {found && !member && (
+        found.length === 0 ? <p className="mt-3 text-sm text-slate-600">{r("none")}</p> : (
+          <ul className="mt-3 divide-y divide-slate-100 rounded-xl border border-slate-200">
+            {found.map((m) => (
+              <li key={m.id}>
+                <button type="button" onClick={() => setMember(m)} className="flex w-full items-center gap-3 px-3 py-2.5 text-start hover:bg-slate-50">
+                  {m.avatar ? <img src={m.avatar} alt="" className="h-8 w-8 rounded-full" /> : <span className="grid h-8 w-8 place-items-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-700">{(m.name || "?")[0]}</span>}
+                  <span className="min-w-0"><span className="block truncate font-semibold text-slate-900"><bdi>{m.name}</bdi></span><span dir="ltr" className="block truncate text-xs text-slate-500">@{m.username} · {m.id}</span></span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )
+      )}
+
+      {member && (
+        <div className="mt-4 rounded-xl border border-slate-200 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm text-slate-700">{r("rolesFor", { name: <bdi key="n" className="font-semibold text-slate-900">{member.name}</bdi> })}</p>
+            <button type="button" onClick={() => setMember(null)} className="text-xs font-semibold text-slate-500 hover:text-slate-800">{r("back")}</button>
+          </div>
+          {!roles ? <Spinner /> : (
+            <ul className="mt-3 space-y-1.5">
+              {roles.map((role) => {
+                const has = member.roles.includes(role.id);
+                return (
+                  <li key={role.id}>
+                    <label className={`flex items-center gap-3 rounded-lg px-2 py-1.5 ${role.assignable ? "cursor-pointer hover:bg-slate-50" : "opacity-60"}`}>
+                      <input type="checkbox" checked={has} disabled={!role.assignable || !!busy} onChange={() => toggle(role)} className="h-4 w-4 accent-brand-600" />
+                      <span className="h-3 w-3 shrink-0 rounded-full" style={{ background: hex(role.color) }} />
+                      <span className="min-w-0 flex-1 truncate text-sm text-slate-900"><bdi>{role.name}</bdi></span>
+                      {role.admin && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">{r("adminRole")}</span>}
+                      {!role.assignable && <span className="text-[11px] text-slate-500">{role.managed ? r("managed") : r("tooHigh")}</span>}
+                      {busy === role.id && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+      {error && <p role="alert" className="mt-3 text-sm text-rose-600">{error}</p>}
+    </Card>
+  );
+}
+
 function DriveSettingsCard({ s, save, saving }) {
   const { t } = useI18n();
   const [def, setDef] = useState(String(s.driveDefaultMb ?? 100));
@@ -1979,6 +2069,7 @@ function SettingsTab({ toast }) {
         </div>
       </Card>
       <DiscordCard toast={toast} />
+      <DiscordRolesCard toast={toast} />
     </div>
   );
 }

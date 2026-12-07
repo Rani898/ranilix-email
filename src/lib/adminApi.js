@@ -40,6 +40,9 @@ const live = {
   broadcasts: () => request("/api/admin/broadcasts", { auth: true }),
   discord: () => request("/api/admin/discord", { auth: true }),
   discordRegister: () => request("/api/admin/discord/register", { method: "POST", auth: true }),
+  discordRoles: () => request("/api/admin/discord/roles", { auth: true }),
+  discordMembers: (q) => request(`/api/admin/discord/members?q=${encodeURIComponent(q)}`, { auth: true }),
+  discordMemberRole: (memberId, roleId, give, memberName, roleName) => request("/api/admin/discord/member-role", { method: "POST", body: { memberId, roleId, give, memberName, roleName }, auth: true }),
   reports: (status = "open") => request(`/api/admin/reports?status=${status}`, { auth: true }),
   setReportStatus: (id, status) => request(`/api/admin/reports/${id}`, { method: "PUT", body: { status }, auth: true }),
   deleteReport: (id) => request(`/api/admin/reports/${id}`, { method: "DELETE", auth: true }),
@@ -192,6 +195,15 @@ const demo = {
   async broadcasts() { await delay(150); return { broadcasts: load().broadcasts }; },
   async discord() { await delay(150); return { appId: "", hasPublicKey: false, hasToken: false, linked: false, channels: {}, inviteUrl: "" }; },
   async discordRegister() { await delay(300); throw new ApiError("", "discord_no_token"); },
+  async discordRoles() { await delay(200); return { roles: [
+    { id: "1", name: "בעלים", color: 0xef4444, admin: true, managed: false, assignable: false },
+    { id: "5", name: "Ranilix Bot", color: 0, admin: true, managed: true, assignable: false },
+    { id: "2", name: "מנהל", color: 0xf59e0b, admin: true, managed: false, assignable: true },
+    { id: "3", name: "צוות", color: 0x3b82f6, admin: false, managed: false, assignable: true },
+    { id: "4", name: "📧 משתמש Ranilix", color: 0x22c55e, admin: false, managed: false, assignable: true },
+  ] }; },
+  async discordMembers(q) { await delay(250); return { members: String(q).length < 2 ? [] : [{ id: "123456789012345678", username: "rani_new", name: "Rani", roles: ["4"], avatar: null }] }; },
+  async discordMemberRole() { await delay(250); return { ok: true }; },
   async reports(status = "open") {
     await delay(150);
     const all = demoReports();

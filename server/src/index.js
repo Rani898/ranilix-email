@@ -21,7 +21,7 @@ import { monthlySummaries, noteReceipt, receiptsRoute } from "./money.js";
 import { calendarRoute } from "./calendar.js";
 import { banAdminRoute, isBanned, noteMarks } from "./bans.js";
 import { siteOwner, sitesCleanup, sitesRoute } from "./sites.js";
-import { createLogger, discordAdminStatus, discordInteraction, discordNotify, discordRegister, discordAccountsFor, tagBonusFor, discordStatus, discordOAuthStart, discordOAuthCallback, discordTagRefresh } from "./discord.js";
+import { createLogger, discordAdminStatus, discordInteraction, discordNotify, discordRegister, discordAccountsFor, tagBonusFor, discordStatus, discordOAuthStart, discordOAuthCallback, discordTagRefresh, discordRoleList, discordFindMember, discordSetRole } from "./discord.js";
 
 /* ------------------------------------------------------------------ */
 /* Config & helpers                                                    */
@@ -595,6 +595,24 @@ async function adminRoute(req, env, admin, path, url, log) {
 
   // Discord bot
   if (path === "/api/admin/discord" && req.method === "GET") return json(await discordAdminStatus(env));
+  // Give / take Discord roles from here (e.g. after losing the Discord account that owns the server).
+  if (path.startsWith("/api/admin/discord/") && ["roles", "members", "member-role"].includes(path.split("/")[4])) {
+    const fail = (e) => {
+      const code = e.message === "no_token" ? "discord_no_token" : e.message === "no_guild" ? "discord_no_guild" : /discord_403/.test(e.message) ? "discord_forbidden" : /discord_404/.test(e.message) ? "discord_not_found" : "discord_failed";
+      console.error("discord roles", e.message);
+      throw new HttpError(400, "Discord said no.", code);
+    };
+    try {
+      if (path === "/api/admin/discord/roles" && req.method === "GET") return json(await discordRoleList(env));
+      if (path === "/api/admin/discord/members" && req.method === "GET") return json(await discordFindMember(env, url.searchParams.get("q")));
+      if (path === "/api/admin/discord/member-role" && req.method === "POST") {
+        const { memberId, roleId, give, memberName, roleName } = await readJson(req);
+        await discordSetRole(env, memberId, roleId, give !== false);
+        log("admin", give !== false ? "🎖️ מנהל נתן רול בדיסקורד" : "➖ מנהל הוריד רול בדיסקורד", { "מנהל": admin.email, "משתמש דיסקורד": `${memberName || ""} (${memberId})`, "רול": roleName || roleId });
+        return json({ ok: true });
+      }
+    } catch (e) { if (e instanceof HttpError) throw e; fail(e); }
+  }
   if (path === "/api/admin/discord/register" && req.method === "POST") {
     try {
       const n = await discordRegister(env);
