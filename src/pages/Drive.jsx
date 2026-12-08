@@ -8,6 +8,7 @@ import { API_URL, BRAND, DEMO_MODE } from "../config.js";
 import Preferences from "../components/Preferences.jsx";
 import UploadCourt from "../components/UploadCourt.jsx";
 import { Button, Modal, Toggle } from "../components/ui.jsx";
+import WatermarkedVideo from "../components/VideoWatermark.jsx";
 import { endSession, getSession, useSessionVersion } from "../lib/session.js";
 import { useErrorText, useI18n } from "../lib/i18n.jsx";
 import { formatBytes } from "../lib/validation.js";
@@ -497,9 +498,9 @@ function PreviewDialog({ item, onClose, onDownload }) {
         {msg ? <p className={`p-6 text-center text-sm ${kind === "video" ? "text-white/80" : "text-slate-500"}`}>{msg}</p>
           : !url ? <div className="flex flex-col items-center gap-2 p-6"><Loader2 className={`h-6 w-6 animate-spin ${kind === "video" ? "text-white/60" : "text-slate-400"}`} />{kind !== "image" && <span className={`text-xs ${kind === "video" ? "text-white/60" : "text-slate-500"}`}>{t("drive.loadingMedia")}</span>}</div>
           : kind === "video" ? (
-            <video src={url} controls autoPlay playsInline onError={() => setUnplayable(true)} className="max-h-[65vh] w-full bg-black" aria-label={item.name}>
+            <WatermarkedVideo src={url} controls autoPlay playsInline onError={() => setUnplayable(true)} className="max-h-[65vh] w-full bg-black" aria-label={item.name}>
               {t("drive.cantPlay")}
-            </video>
+            </WatermarkedVideo>
           ) : kind === "audio" ? (
             <div className="flex w-full flex-col items-center gap-4 p-6">
               <span className="grid h-16 w-16 place-items-center rounded-2xl bg-sky-50 text-sky-600"><FileAudio className="h-8 w-8" aria-hidden="true" /></span>

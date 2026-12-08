@@ -10,6 +10,7 @@ import { formatBytes } from "../lib/validation.js";
 import { previewKind, typeOf } from "../lib/fileTypes.js";
 import { sharedAppeal, sharedFileUrl, sharedInfo, sharedItemUrl, sharedList, sharedRequest } from "../lib/api.js";
 import { Button, Modal } from "../components/ui.jsx";
+import WatermarkedVideo from "../components/VideoWatermark.jsx";
 import { mmss, useVideoThumb } from "../lib/videoThumbs.js";
 
 // A weak phone connection often fails once and works a second later: try a few times before giving up.
@@ -188,7 +189,7 @@ function Preview({ token, info, dl }) {
   return (
     <div className={`mt-6 grid min-h-40 place-items-center overflow-hidden rounded-2xl ${kind === "video" ? "bg-black" : "bg-slate-100"}`}>
       {!url ? <Loader2 className={`h-6 w-6 animate-spin ${kind === "video" ? "text-white/60" : "text-slate-400"}`} />
-        : kind === "video" ? <video src={url} controls playsInline preload="metadata" onError={() => setBad(true)} className="max-h-[60vh] w-full bg-black" aria-label={info.name} {...noSave(dl)} />
+        : kind === "video" ? <WatermarkedVideo src={url} controls playsInline preload="metadata" onError={() => setBad(true)} className="max-h-[60vh] w-full bg-black" aria-label={info.name} {...noSave(dl)} />
         : kind === "audio" ? (
           <div className="flex w-full flex-col items-center gap-3 p-6">
             <FileAudio className="h-8 w-8 text-sky-600" aria-hidden="true" />
@@ -329,7 +330,7 @@ function ItemViewer({ token, item, onClose, dl }) {
           {bad ? <Unplayable href={sharedItemUrl(token, item.id, false, false, dl.k)} name={item.name} dl={dl} />
             : kind === "video" ? (
               <div className="relative grid w-full place-items-center">
-                <video src={url} controls autoPlay playsInline preload="auto" {...noSave(dl)} onLoadedData={() => setLoading(false)} onCanPlay={() => setLoading(false)} onError={() => setBad(true)} className="max-h-[75vh] w-full" />
+                <WatermarkedVideo src={url} controls autoPlay playsInline preload="auto" {...noSave(dl)} onLoadedData={() => setLoading(false)} onCanPlay={() => setLoading(false)} onError={() => setBad(true)} className="max-h-[75vh] w-full" />
                 {loading && <Loader2 className="pointer-events-none absolute h-8 w-8 animate-spin text-white/60" aria-hidden="true" />}
               </div>
             )
