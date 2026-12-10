@@ -577,3 +577,21 @@ CREATE TABLE IF NOT EXISTS device_marks (
   last_seen INTEGER NOT NULL,
   PRIMARY KEY (user_id, kind, value)
 );
+-- Passkeys (Face ID / fingerprint / Windows Hello): sign in without a password (WebAuthn).
+CREATE TABLE IF NOT EXISTS passkeys (
+  id          TEXT PRIMARY KEY,
+  user_id     INTEGER NOT NULL,
+  public_key  TEXT NOT NULL,
+  alg         INTEGER NOT NULL,
+  counter     INTEGER NOT NULL DEFAULT 0,
+  name        TEXT,
+  created_at  INTEGER NOT NULL,
+  last_used   INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys(user_id);
+CREATE TABLE IF NOT EXISTS passkey_challenges (
+  challenge   TEXT PRIMARY KEY,
+  user_id     INTEGER,
+  kind        TEXT NOT NULL,
+  expires_at  INTEGER NOT NULL
+);

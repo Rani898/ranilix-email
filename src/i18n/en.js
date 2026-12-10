@@ -227,6 +227,17 @@ export default {
     back: "Back to home",
   },
   settings: {
+    passkeys: {
+      title: "Sign in with Face ID",
+      desc: "Sign in without a password, with Face ID, a fingerprint or Windows Hello. The key stays on your device; we only keep its public part.",
+      add: "Add this device",
+      added: "Device added. Next time, tap \"Sign in with Face ID\" on the sign-in screen.",
+      hint: "On iPhone the key is saved in iCloud and also works on your iPad and Mac.",
+      remove: "Remove",
+      unnamed: "Passkey",
+      added_on: "Added {date}",
+      used_on: "last used {date}",
+    },
     deleteByTeam: "Want to delete your account? Only the Ranilix team can delete accounts. Write to us in the support chat (the bubble in the corner) and we'll take care of it.",
     devices: {
       title: "Signed-in devices",
@@ -827,6 +838,7 @@ export default {
     create: "Create a new address",
   },
   login: {
+    passkey: "Sign in with Face ID / fingerprint",
     title: "Welcome back",
     subtitle: "Log in to your free inbox.",
     email: "Email address",
@@ -978,6 +990,10 @@ export default {
     discord_no_guild: "The bot isn't linked to a Discord server yet. Run /setup in the server.",
     discord_forbidden: "The bot isn't allowed to do that. It needs Manage Roles, and its role must be above the role you give.",
     discord_not_found: "That member or role wasn't found in the server.",
+    passkey_failed: "Couldn't add the passkey. Try again.",
+    passkey_exists: "This device is already linked to your account.",
+    passkey_limit: "Up to 10 passkeys per account.",
+    passkey_login_failed: "Face ID sign-in didn't work. Try again or use your password.",
     bulk_empty: "Pick at least one account.",
     avatar_big: "That picture is too big. Try a smaller one.",
     wrong_password: "That password isn't right.",
@@ -1281,6 +1297,18 @@ export default {
     card: { received: "emails received", sent: "emails sent", shield: "shield addresses", caught: "emails caught", drive: "files in Drive", starred: "starred", top: "Top {n}% of Ranilix", cta: "Free email forever → {domain}" },
   },
   admin: {
+    backup: {
+      title: "Backups",
+      text: "Every night the account data is backed up: users, profiles, settings, Drive (the file list) and more. 14 nights are kept. Mail itself is protected by Cloudflare's Time Travel.",
+      none: "No backups yet. The first one is made tonight, or with the button.",
+      rows: "{n} rows",
+      download: "Download",
+      now: "Back up now",
+      done: "Backup saved ({n} rows)",
+      restoreTitle: "How to roll the whole site back to a point in time",
+      restoreText: "Cloudflare automatically keeps the whole database, mail included, for every minute of the last 7 days. To roll back, open PowerShell in D:\\ranilix-email\\server and run this with the date and time you want:",
+      restoreNote: "Rolling back replaces the whole database with how it was at that moment. It also prints a code you can use to undo it.",
+    },
     discordRoles: {
       title: "Discord roles",
       text: "Give or take roles in the Discord server through the bot, without opening Discord. Works even if you lost the account that runs the server.",

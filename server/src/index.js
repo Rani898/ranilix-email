@@ -16,6 +16,8 @@ import { aiRoute } from "./ai.js";
 import { advisorRoute } from "./advisor.js";
 import { wrappedRoute } from "./wrapped.js";
 import { abuseAdminRoute, forgetVpnMode, isVpnRequest, recordSignup, signupGuard, vpnMode } from "./abuse.js";
+import { passkeyLoginOptions, passkeyLoginVerify, passkeyUserRoute } from "./passkeys.js";
+import { backupAdminRoute, runBackup } from "./backup.js";
 import { inviteInfo, promoFooter, promoFooterOn, recordReferral, setPromoFooter } from "./growth.js";
 import { monthlySummaries, noteReceipt, receiptsRoute } from "./money.js";
 import { calendarRoute } from "./calendar.js";
@@ -869,6 +871,27 @@ async function route(req, env, log) {
     return json({ token, email: `${user.username}@${env.MAIL_DOMAIN}` });
   }
 
+  // Passkey sign-in (Face ID / fingerprint): no password, the device signs a one-time challenge.
+  if (path === "/api/passkeys/login/options" && req.method === "POST") {
+    await rateLimit(env, `pklogin:${ip}`, 30, 15 * 60 * 1000);
+    return json(await passkeyLoginOptions(env));
+  }
+  if (path === "/api/passkeys/login" && req.method === "POST") {
+    const ip = req.headers.get("CF-Connecting-IP") || "unknown";
+    const country = req.cf?.country || "";
+    const body = await readJson(req);
+    let userId;
+    try { userId = await passkeyLoginVerify(env, body); }
+    catch (e) { console.error("passkey login", e.message); log("logins", "❌ כניסה עם מפתח גישה נכשלה", { "מדינה": country }); throw new HttpError(401, "That passkey didn't work.", "passkey_login_failed"); }
+    const user = await env.DB.prepare("SELECT id, username FROM users WHERE id = ?").bind(userId).first();
+    if (!user) throw new HttpError(401, "That passkey didn't work.", "passkey_login_failed");
+    if (await isSuspended(env, user.id)) throw new HttpError(403, "This account is suspended.", "suspended");
+    await env.DB.prepare("INSERT INTO user_meta (user_id, last_login_at) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET last_login_at = excluded.last_login_at").bind(user.id, Date.now()).run();
+    const token = await createSession(env, user.id, body?.remember !== false, req);
+    log("logins", "🔑 התחברות עם Face ID / מפתח גישה", { "כתובת": `${user.username}@${env.MAIL_DOMAIN}`, "מדינה": country });
+    return json({ token, email: `${user.username}@${env.MAIL_DOMAIN}` });
+  }
+
   if (path === "/api/logout" && req.method === "POST") {
     const auth = req.headers.get("Authorization") || "";
     if (auth.startsWith("Bearer ")) {
@@ -941,6 +964,10 @@ async function route(req, env, log) {
   }
 
   /* ---- Devices / active sessions ---- */
+  if (path.startsWith("/api/passkeys")) {
+    const pk = await passkeyUserRoute(req, env, path, user, { json, HttpError, readJson, log });
+    if (pk) return pk;
+  }
   if (path === "/api/sessions" && req.method === "GET") {
     const now = Date.now();
     const g = geoOf(req);
@@ -1144,6 +1171,8 @@ async function route(req, env, log) {
     if (banned) return banned;
     const driveAdmin = await driveAdminRoute(req, env, path, url, user, { json, HttpError, log, randomHex, isAdmin });
     if (driveAdmin) return driveAdmin;
+    const backup = await backupAdminRoute(req, env, path, user, { json, HttpError, log });
+    if (backup) return backup;
     const abuse = await abuseAdminRoute(req, env, path, url, user, { json, HttpError, isAdmin, deleteUserCompletely, log });
     if (abuse) return abuse;
     return adminRoute(req, env, user, path, url, log);
@@ -1439,5 +1468,6 @@ export default {
     await env.DB.prepare("DELETE FROM message_cards WHERE message_id NOT IN (SELECT id FROM messages)").run();
     await monthlySummaries(env, { insertMessage, notifyUser });
     await discordTagRefresh(env).catch(() => {});
+    await runBackup(env).catch((e) => console.error("backup", e.message));
   },
 };

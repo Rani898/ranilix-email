@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
-import { ArrowLeft, Bell, Camera, Check, Clock, Globe, KeyRound, Loader2, LogOut, MapPin, Monitor, Palmtree, ShieldCheck, Smartphone, Tablet, Trash2, UserRound, Wifi } from "lucide-react";
+import { ArrowLeft, Bell, Camera, Check, Clock, Fingerprint, Globe, KeyRound, Loader2, LogOut, MapPin, Monitor, Palmtree, ShieldCheck, Smartphone, Tablet, Trash2, UserRound, Wifi } from "lucide-react";
 import { BRAND } from "../config.js";
 import LogoMark from "../components/LogoMark.jsx";
 import SenderAvatar from "../components/SenderAvatar.jsx";
@@ -14,7 +14,7 @@ import { bumpAvatars } from "../lib/avatars.js";
 import { enablePush, pushSupported, unlinkPush, useInstall } from "../lib/pwa.js";
 import { passwordChecks, PASSWORD_MIN } from "../lib/validation.js";
 import { applySkin } from "../lib/skin.js";
-import { AuthError, changePassword, deleteAccount, getAutoReply, getMe, getProfile, logOut, removeAvatar, revokeOtherSessions, revokeSession, saveAutoReply, sessions as listSessions, setAvatar, updateProfile } from "../lib/api.js";
+import { AuthError, passkeyList, passkeyRegister, passkeyRemove, passkeysSupported, changePassword, deleteAccount, getAutoReply, getMe, getProfile, logOut, removeAvatar, revokeOtherSessions, revokeSession, saveAutoReply, sessions as listSessions, setAvatar, updateProfile } from "../lib/api.js";
 
 /** Square-crop and shrink a picture to 256px JPEG in the browser (keeps uploads small). */
 const MAX_GIF_BYTES = 1024 * 1024; // must match the server limit
@@ -408,6 +408,72 @@ function DeviceIcon({ kind }) {
   return <Icon className="h-5 w-5" />;
 }
 
+// Guess a friendly name for this device's passkey ("iPhone", "Windows"…).
+function deviceName() {
+  const ua = navigator.userAgent;
+  if (/iPhone/.test(ua)) return "iPhone";
+  if (/iPad/.test(ua)) return "iPad";
+  if (/Android/.test(ua)) return "Android";
+  if (/Mac OS X/.test(ua)) return "Mac";
+  if (/Windows/.test(ua)) return "Windows";
+  return "";
+}
+
+/** Passkeys: sign in with Face ID / fingerprint / Windows Hello instead of the password. */
+function PasskeySection({ onAuth }) {
+  const { t, locale } = useI18n();
+  const errorText = useErrorText();
+  const p = (k, vars) => t(`settings.passkeys.${k}`, vars);
+  const [list, setList] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [note, setNote] = useState("");
+  const supported = passkeysSupported();
+  const load = () => passkeyList().then((r) => setList(r.passkeys)).catch((e) => { if (e instanceof AuthError) onAuth(); else setError(errorText(e)); });
+  useEffect(() => { if (supported) load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+  if (!supported) return null;
+
+  const add = async () => {
+    setBusy("add"); setError(""); setNote("");
+    try { const r = await passkeyRegister(deviceName()); if (r) { setNote(p("added")); await load(); } }
+    catch (e) { setError(errorText(e)); }
+    setBusy("");
+  };
+  const remove = async (id) => {
+    setBusy(id); setError("");
+    try { await passkeyRemove(id); await load(); } catch (e) { setError(errorText(e)); }
+    setBusy("");
+  };
+  const date = (ts) => new Date(ts).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" });
+
+  return (
+    <Section icon={Fingerprint} title={p("title")} desc={p("desc")}>
+      {error && <p role="alert" className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
+      {note && <p className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{note}</p>}
+      {!list ? <div className="grid place-items-center py-6 text-slate-400"><Loader2 className="h-6 w-6 animate-spin" /></div> : (
+        <>
+          {list.length > 0 && (
+            <ul className="mb-4 divide-y divide-slate-100">
+              {list.map((k) => (
+                <li key={k.id} className="flex items-center gap-3 py-3">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-brand-50 text-brand-700"><Fingerprint className="h-5 w-5" /></span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-slate-900">{k.name || p("unnamed")}</p>
+                    <p className="text-xs text-slate-500">{p("added_on", { date: date(k.createdAt) })}{k.lastUsed ? ` · ${p("used_on", { date: date(k.lastUsed) })}` : ""}</p>
+                  </div>
+                  <Button variant="ghost" onClick={() => remove(k.id)} disabled={!!busy}>{busy === k.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}{p("remove")}</Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <Button onClick={add} disabled={!!busy}>{busy === "add" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Fingerprint className="h-4 w-4" />}{p("add")}</Button>
+          <p className="mt-2 text-xs text-slate-500">{p("hint")}</p>
+        </>
+      )}
+    </Section>
+  );
+}
+
 function DevicesSection({ onAuth }) {
   const { t, locale } = useI18n();
   const errorText = useErrorText();
@@ -569,6 +635,7 @@ function Settings({ email }) {
             <AutoReplySection onAuth={onAuth} />
             <AppSection />
             <PasswordSection onAuth={onAuth} />
+            <PasskeySection onAuth={onAuth} />
             <DevicesSection onAuth={onAuth} />
             {/* Deleting an account is done only by the team, from the admin panel. */}
             <p className="rounded-2xl border border-slate-200 bg-surface px-5 py-4 text-sm leading-relaxed text-slate-600">{t("settings.deleteByTeam")}</p>

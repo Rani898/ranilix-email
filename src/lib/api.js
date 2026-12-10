@@ -664,3 +664,42 @@ function saveUnlock(id, token, exp) { try { sessionStorage.setItem(UNLOCK_KEY, J
 export function forgetUnlock(id) { try { const all = readUnlocks(); delete all[id]; sessionStorage.setItem(UNLOCK_KEY, JSON.stringify(all)); } catch { /* ignore */ } }
 export const isUnlocked = (id) => !!readUnlocks()[id];
 function unlockHeader() { return Object.values(readUnlocks()).map((v) => v.token).join(","); }
+
+// ---------- Passkeys: Face ID / fingerprint / Windows Hello ----------
+const toB64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const fromB64u = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
+export const passkeysSupported = () => typeof window !== "undefined" && !!window.PublicKeyCredential && !!navigator.credentials && !!API_URL;
+// The device's own dialog was closed or timed out: not an error worth showing.
+const cancelled = (e) => e?.name === "NotAllowedError" || e?.name === "AbortError";
+
+export async function passkeyLogin(remember = true) {
+  const opts = await request("/api/passkeys/login/options", { method: "POST" });
+  let cred;
+  try {
+    cred = await navigator.credentials.get({ publicKey: { challenge: fromB64u(opts.challenge), rpId: opts.rpId, userVerification: opts.userVerification, timeout: opts.timeout, allowCredentials: [] } });
+  } catch (e) { if (cancelled(e)) return null; throw new ApiError("", "passkey_login_failed"); }
+  const r = cred.response;
+  return request("/api/passkeys/login", { method: "POST", body: {
+    id: cred.id, clientDataJSON: toB64u(r.clientDataJSON), authenticatorData: toB64u(r.authenticatorData), signature: toB64u(r.signature), remember,
+  } });
+}
+
+export async function passkeyRegister(name) {
+  const o = await request("/api/passkeys/register/options", { method: "POST", auth: true });
+  let cred;
+  try {
+    cred = await navigator.credentials.create({ publicKey: {
+      ...o, challenge: fromB64u(o.challenge), user: { ...o.user, id: fromB64u(o.user.id) },
+      excludeCredentials: o.excludeCredentials.map((c) => ({ ...c, id: fromB64u(c.id) })),
+    } });
+  } catch (e) {
+    if (e?.name === "InvalidStateError") throw new ApiError("", "passkey_exists");
+    if (cancelled(e)) return null;
+    throw new ApiError("", "passkey_failed");
+  }
+  return request("/api/passkeys/register", { method: "POST", auth: true, body: {
+    id: cred.id, clientDataJSON: toB64u(cred.response.clientDataJSON), attestationObject: toB64u(cred.response.attestationObject), name,
+  } });
+}
+export const passkeyList = () => request("/api/passkeys", { auth: true });
+export const passkeyRemove = (id) => request(`/api/passkeys/${encodeURIComponent(id)}`, { method: "DELETE", auth: true });

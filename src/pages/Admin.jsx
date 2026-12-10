@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
 import {
+  Download,
   Activity,
   Compass,
   ArrowUpRight,
@@ -1912,6 +1913,51 @@ function DiscordRolesCard({ toast }) {
   );
 }
 
+/** Nightly backups (account data in KV) + how to roll the whole database back with Time Travel. */
+function BackupCard({ toast }) {
+  const { t, locale } = useI18n();
+  const errorText = useErrorText();
+  const b = (k, vars) => t(`admin.backup.${k}`, vars);
+  const [list, setList] = useState(null);
+  const [busy, setBusy] = useState("");
+  const load = () => adminApi.backups().then((r) => setList(r.backups)).catch(() => setList([]));
+  useEffect(() => { load(); }, []);
+  const now = async () => {
+    setBusy("now");
+    try { const r = await adminApi.backupNow(); toast(b("done", { n: r.rows })); await load(); } catch (e) { toast(errorText(e)); }
+    setBusy("");
+  };
+  const dl = async (day) => { setBusy(day); try { await adminApi.backupDownload(day); } catch (e) { toast(errorText(e)); } setBusy(""); };
+  const restoreCmd = "npx wrangler d1 time-travel restore ranilix-email --timestamp=2026-12-01T10:00:00+02:00";
+  return (
+    <Card className="p-5">
+      <h2 className="font-bold text-slate-900">{b("title")}</h2>
+      <p className="mt-1 text-sm text-slate-500">{b("text")}</p>
+      {!list ? <Spinner /> : (
+        <ul className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200">
+          {list.length === 0 && <li className="p-4 text-sm text-slate-500">{b("none")}</li>}
+          {list.slice(0, 7).map((x) => (
+            <li key={x.day} className="flex items-center gap-3 px-3 py-2.5">
+              <span className="min-w-0 flex-1 text-sm">
+                <span className="font-semibold text-slate-900">{new Date(x.day).toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "short" })}</span>
+                <span className="ms-2 text-xs text-slate-500">{b("rows", { n: (x.rows || 0).toLocaleString(locale) })} · <bdi dir="ltr">{formatBytes(x.bytes || 0)}</bdi></span>
+              </span>
+              <Button variant="ghost" onClick={() => dl(x.day)} disabled={!!busy}>{busy === x.day ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}{b("download")}</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Button className="mt-3" onClick={now} disabled={!!busy}>{busy === "now" && <Loader2 className="h-4 w-4 animate-spin" />}{b("now")}</Button>
+      <details className="mt-4 rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
+        <summary className="cursor-pointer font-semibold text-slate-900">{b("restoreTitle")}</summary>
+        <p className="mt-2">{b("restoreText")}</p>
+        <code dir="ltr" className="mt-2 block break-all rounded bg-slate-900 px-2 py-1.5 text-xs text-slate-100">{restoreCmd}</code>
+        <p className="mt-2 text-xs text-slate-500">{b("restoreNote")}</p>
+      </details>
+    </Card>
+  );
+}
+
 function DriveSettingsCard({ s, save, saving }) {
   const { t } = useI18n();
   const [def, setDef] = useState(String(s.driveDefaultMb ?? 100));
@@ -2070,6 +2116,7 @@ function SettingsTab({ toast }) {
       </Card>
       <DiscordCard toast={toast} />
       <DiscordRolesCard toast={toast} />
+      <BackupCard toast={toast} />
     </div>
   );
 }

@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import { Loader2, LogIn } from "lucide-react";
+import { Fingerprint, Loader2, LogIn } from "lucide-react";
 import AuthLayout from "../components/AuthLayout.jsx";
 import FormField from "../components/FormField.jsx";
 import { BRAND } from "../config.js";
-import { logIn } from "../lib/api.js";
+import { logIn, passkeyLogin, passkeysSupported } from "../lib/api.js";
 import { getSession, startSession } from "../lib/session.js";
 import { useErrorText, useI18n } from "../lib/i18n.jsx";
 
@@ -48,6 +48,15 @@ export default function Login() {
       setError(errorText(err));
       setSubmitting(false);
     }
+  };
+
+  const withPasskey = async () => {
+    setError(""); setSubmitting(true);
+    try {
+      const res = await passkeyLogin(remember);
+      if (res) { startSession(res, remember); navigate("/inbox"); return; }
+    } catch (err) { setError(errorText(err)); }
+    setSubmitting(false);
   };
 
   if (getSession() && !adding) return <Navigate to="/inbox" replace />;
@@ -109,6 +118,12 @@ export default function Login() {
         >
           {submitting ? <><Loader2 className="h-5 w-5 animate-spin" /> {t("login.submitting")}</> : <><LogIn className="h-4 w-4 rtl:rotate-180" /> {t("login.submit")}</>}
         </button>
+        {passkeysSupported() && (
+          <button type="button" onClick={withPasskey} disabled={submitting}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-surface px-5 py-3 font-semibold text-slate-800 transition hover:bg-slate-50 disabled:opacity-70">
+            <Fingerprint className="h-5 w-5 text-brand-600" /> {t("login.passkey")}
+          </button>
+        )}
       </form>
     </AuthLayout>
   );

@@ -41,6 +41,15 @@ const live = {
   discord: () => request("/api/admin/discord", { auth: true }),
   discordRegister: () => request("/api/admin/discord/register", { method: "POST", auth: true }),
   discordRoles: () => request("/api/admin/discord/roles", { auth: true }),
+  backups: () => request("/api/admin/backups", { auth: true }),
+  backupNow: () => request("/api/admin/backups", { method: "POST", auth: true }),
+  async backupDownload(day) {
+    const res = await fetch(`${API_URL}/api/admin/backups/${day}`, { headers: { Authorization: `Bearer ${getSession()?.token || ""}` } });
+    if (!res.ok) throw new ApiError("", "generic");
+    const url = URL.createObjectURL(await res.blob());
+    const a = Object.assign(document.createElement("a"), { href: url, download: `ranilix-backup-${day}.json.gz` });
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+  },
   discordMembers: (q) => request(`/api/admin/discord/members?q=${encodeURIComponent(q)}`, { auth: true }),
   discordMemberRole: (memberId, roleId, give, memberName, roleName) => request("/api/admin/discord/member-role", { method: "POST", body: { memberId, roleId, give, memberName, roleName }, auth: true }),
   reports: (status = "open") => request(`/api/admin/reports?status=${status}`, { auth: true }),
@@ -195,6 +204,9 @@ const demo = {
   async broadcasts() { await delay(150); return { broadcasts: load().broadcasts }; },
   async discord() { await delay(150); return { appId: "", hasPublicKey: false, hasToken: false, linked: false, channels: {}, inviteUrl: "" }; },
   async discordRegister() { await delay(300); throw new ApiError("", "discord_no_token"); },
+  async backups() { await delay(200); const d = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10); return { backups: [0, 1, 2].map((n) => ({ day: d(n), createdAt: Date.now() - n * 864e5, rows: 4210 - n * 30, tables: 44, bytes: 812000 - n * 5000 })) }; },
+  async backupNow() { await delay(700); return { day: new Date().toISOString().slice(0, 10), rows: 4215, tables: 44, bytes: 813000 }; },
+  async backupDownload() { await delay(300); },
   async discordRoles() { await delay(200); return { roles: [
     { id: "1", name: "בעלים", color: 0xef4444, admin: true, managed: false, assignable: false },
     { id: "5", name: "Ranilix Bot", color: 0, admin: true, managed: true, assignable: false },
