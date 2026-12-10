@@ -703,3 +703,10 @@ export async function passkeyRegister(name) {
 }
 export const passkeyList = () => request("/api/passkeys", { auth: true });
 export const passkeyRemove = (id) => request(`/api/passkeys/${encodeURIComponent(id)}`, { method: "DELETE", auth: true });
+
+// ---------- Drive subtitles (Whisper on the server) ----------
+export const driveCaptions = (id) => (DEMO_MODE ? Promise.resolve({ tracks: {} }) : request(`/api/drive/${id}/captions`, { auth: true }));
+export const driveCaptionsSave = (id, lang, source, cues) => request(`/api/drive/${id}/captions`, { method: "PUT", body: { lang, source, cues }, auth: true });
+export const driveCaptionChunk = (id, start, wav) => request(`/api/drive/${id}/captions/chunk?start=${start}`, { method: "POST", form: wav, headers: { "Content-Type": "audio/wav" }, auth: true });
+export const driveCaptionsTranslate = (id, target, cues) => request(`/api/drive/${id}/captions/translate`, { method: "POST", body: { target, cues }, auth: true });
+export const captionsSupported = () => !DEMO_MODE && typeof window !== "undefined" && !!(window.OfflineAudioContext || window.webkitOfflineAudioContext);

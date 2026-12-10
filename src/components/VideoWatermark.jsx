@@ -8,7 +8,7 @@ import { BRAND } from "../config.js";
  * (video + badge) goes fullscreen instead of the bare video, so the badge stays visible there too
  * (on iPhone the system player takes over fullscreen and can't show it).
  */
-export default function WatermarkedVideo({ className = "", boxClassName = "", children, ...videoProps }) {
+export default function WatermarkedVideo({ className = "", boxClassName = "", children, caption = "", ...videoProps }) {
   const box = useRef(null);
   const video = useRef(null);
   useEffect(() => {
@@ -30,6 +30,11 @@ export default function WatermarkedVideo({ className = "", boxClassName = "", ch
         <LogoMark size={22} className="rounded-md" />
         {BRAND.domain}
       </a>
+      {caption && (
+        <p dir="auto" className="pointer-events-none absolute inset-x-0 bottom-14 mx-auto w-fit max-w-[90%] rounded-lg bg-black/75 px-3 py-1.5 text-center text-base font-semibold leading-snug text-white [unicode-bidi:plaintext] sm:text-lg [:fullscreen_&]:bottom-20 [:fullscreen_&]:text-2xl">
+          {caption}
+        </p>
+      )}
     </div>
   );
 }

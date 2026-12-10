@@ -595,3 +595,12 @@ CREATE TABLE IF NOT EXISTS passkey_challenges (
   kind        TEXT NOT NULL,
   expires_at  INTEGER NOT NULL
 );
+-- Drive video/audio subtitles made with Workers AI (Whisper), plus translations. One row per file + language.
+CREATE TABLE IF NOT EXISTS drive_captions (
+  file_id     INTEGER NOT NULL,
+  lang        TEXT NOT NULL,
+  source      TEXT,
+  cues        TEXT NOT NULL,
+  created_at  INTEGER NOT NULL,
+  PRIMARY KEY (file_id, lang)
+);

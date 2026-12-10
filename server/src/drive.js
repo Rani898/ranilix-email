@@ -1,3 +1,4 @@
+import { captionsRoute } from "./captions.js";
 import { lockRoute, makeGuard } from "./driveLock.js";
 import { referralBonusBytes } from "./growth.js";
 // Drive: personal file storage inside each account.
@@ -726,7 +727,7 @@ export async function driveRoute(req, env, path, url, user, h) {
     return json({ links });
   }
 
-  const m = path.match(/^\/api\/drive\/(\d+)(\/download|\/share|\/share-mode|\/link|\/visits|\/requests(?:\/\d+)?|\/block|\/blocks(?:\/\d+)?|\/cover|\/lock|\/unlock)?$/);
+  const m = path.match(/^\/api\/drive\/(\d+)(\/download|\/share|\/share-mode|\/link|\/visits|\/requests(?:\/\d+)?|\/block|\/blocks(?:\/\d+)?|\/cover|\/lock|\/unlock|\/captions(?:\/chunk|\/translate)?)?$/);
   if (!m) return null;
   const item = await ownItem(env, user.id, m[1]);
   if (!item) throw new HttpError(404, "Not found.", "drive_not_found");
@@ -734,6 +735,9 @@ export async function driveRoute(req, env, path, url, user, h) {
   // Folder password: set, open or remove (checked against the folder password, not the guard).
   if (m[2] === "/lock" || m[2] === "/unlock") return lockRoute(req, env, item, m[2].slice(1), user, h, (id) => (item.parent_id ? guard(item.parent_id) : Promise.resolve()));
   await guard(item.id);
+
+  // Subtitles (Whisper on Workers AI) for this video / audio file.
+  if (m[2]?.startsWith("/captions")) return captionsRoute(req, env, item, m[2].slice("/captions".length), url, user, h);
 
   // Set a folder's cover image/GIF (raw image body).
   if (m[2] === "/cover" && req.method === "POST") {
@@ -920,6 +924,7 @@ export async function driveCleanup(env) {
   await env.DB.prepare("DELETE FROM drive_share_opts WHERE file_id NOT IN (SELECT id FROM drive_files)").run();
   await env.DB.prepare("DELETE FROM drive_folder_covers WHERE folder_id NOT IN (SELECT id FROM drive_files)").run();
   await env.DB.prepare("DELETE FROM drive_folder_locks WHERE folder_id NOT IN (SELECT id FROM drive_files)").run();
+  await env.DB.prepare("DELETE FROM drive_captions WHERE file_id NOT IN (SELECT id FROM drive_files)").run();
   await env.DB.prepare("DELETE FROM drive_unlocks WHERE expires_at < ?").bind(Date.now()).run();
   await env.DB.prepare("DELETE FROM drive_share_blocks WHERE share_id NOT IN (SELECT id FROM drive_files)").run();
   await env.DB.prepare("DELETE FROM drive_share_ids WHERE at < ? OR share_id NOT IN (SELECT id FROM drive_files)").bind(Date.now() - 180 * 24 * 3600 * 1000).run();

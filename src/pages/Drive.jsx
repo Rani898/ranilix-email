@@ -10,12 +10,13 @@ import UploadCourt from "../components/UploadCourt.jsx";
 import { Button, Modal, Toggle } from "../components/ui.jsx";
 import WatermarkedVideo from "../components/VideoWatermark.jsx";
 import { endSession, getSession, useSessionVersion } from "../lib/session.js";
+import { cueAt, makeCaptions, translateCaptions } from "../lib/captions.js";
 import { useErrorText, useI18n } from "../lib/i18n.jsx";
 import { formatBytes } from "../lib/validation.js";
 import { previewKind, typeOf } from "../lib/fileTypes.js";
 import { useVideoThumb } from "../lib/videoThumbs.js";
 import {
-  AuthError, driveCreateFolder, driveLock, driveUnlock, driveRemoveLock, forgetUnlock, isUnlocked, driveDelete, driveDownload, driveFolders, driveLink, driveLinks, driveList, driveMove, driveRemoveCover, driveRename, driveSetCover, driveShare, driveShareBlock, driveShareBlocks, driveShareReset, driveShareDecide, driveShareMode, driveShareRequests, driveShareUnblock, driveShareUrl, driveShareVisits, driveUpload,
+  AuthError, captionsSupported, driveCaptions, driveCreateFolder, driveLock, driveUnlock, driveRemoveLock, forgetUnlock, isUnlocked, driveDelete, driveDownload, driveFolders, driveLink, driveLinks, driveList, driveMove, driveRemoveCover, driveRename, driveSetCover, driveShare, driveShareBlock, driveShareBlocks, driveShareReset, driveShareDecide, driveShareMode, driveShareRequests, driveShareUnblock, driveShareUrl, driveShareVisits, driveUpload,
 } from "../lib/api.js";
 
 /** A folder cover can be a server path (prefix the API host) or, in demo mode, a data URL. */
@@ -471,6 +472,56 @@ function ShareBlocked({ id, rev = 0, onChange }) {
   );
 }
 
+/** Subtitles under a Drive video/audio: make them once (Whisper on the server), translate, pick a language. */
+function CaptionsBar({ item, url, tracks, setTracks, lang, setLang }) {
+  const { t, lang: uiLang } = useI18n();
+  const errorText = useErrorText();
+  const c = (k, vars) => t(`drive.captions.${k}`, vars);
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState("");
+  const progress = (p) => setBusy(p);
+  const run = async (fn) => { setError(""); try { await fn(); } catch (e) { setError(errorText(e)); } setBusy(null); };
+  const create = () => run(async () => {
+    const orig = await makeCaptions(item, url, progress);
+    setTracks((x) => ({ ...x, orig }));
+    setLang("orig");
+  });
+  const translate = (target) => run(async () => {
+    const tr = await translateCaptions(item, tracks.orig.cues, target, progress);
+    setTracks((x) => ({ ...x, [target]: tr }));
+    setLang(target);
+  });
+  const want = uiLang === "he" ? "he" : "en";
+  const status = busy && (busy.step === "transcribe" ? c("transcribing", { done: busy.done + 1, total: busy.total })
+    : busy.step === "translate" ? c("translating", { pct: Math.round((busy.done / Math.max(1, busy.total)) * 100) }) : c(busy.step));
+  const chip = (k, label) => (
+    <button key={k} type="button" onClick={() => setLang(k)} className={`rounded-full px-3 py-1 text-xs font-semibold ${lang === k ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200"}`}>{label}</button>
+  );
+  return (
+    <div className="mt-3 rounded-xl border border-slate-200 p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Captions className="h-4 w-4 text-slate-500" aria-hidden="true" />
+        <span className="text-sm font-semibold text-slate-800">{c("title")}</span>
+        {tracks === null ? <Loader2 className="h-4 w-4 animate-spin text-slate-400" /> : busy ? (
+          <span className="inline-flex items-center gap-2 text-sm text-slate-600"><Loader2 className="h-4 w-4 animate-spin" /> {status}</span>
+        ) : !tracks.orig ? (
+          <Button variant="ghost" onClick={create}>{c("create")}</Button>
+        ) : (
+          <>
+            {chip("off", c("off"))}
+            {chip("orig", c("orig"))}
+            {["he", "en"].map((k) => (tracks[k] ? chip(k, c(k)) : null))}
+            {!tracks[want] && <button type="button" onClick={() => translate(want)} className="rounded-full border border-dashed border-brand-300 px-3 py-1 text-xs font-semibold text-brand-700 hover:bg-brand-50">{c(`translate_${want}`)}</button>}
+            {!tracks[want === "he" ? "en" : "he"] && <button type="button" onClick={() => translate(want === "he" ? "en" : "he")} className="rounded-full border border-dashed border-slate-300 px-3 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50">{c(`translate_${want === "he" ? "en" : "he"}`)}</button>}
+          </>
+        )}
+      </div>
+      {!tracks?.orig && !busy && tracks !== null && <p className="mt-1.5 text-xs text-slate-500">{c("hint")}</p>}
+      {error && <p role="alert" className="mt-2 text-sm text-rose-600">{error}</p>}
+    </div>
+  );
+}
+
 function PreviewDialog({ item, onClose, onDownload }) {
   const { t } = useI18n();
   const kind = previewKind(item);
@@ -491,6 +542,16 @@ function PreviewDialog({ item, onClose, onDownload }) {
     return () => { cancelled = true; if (u) URL.revokeObjectURL(u); };
   }, [item, kind]);
   const msg = failed ? t("drive.previewFailed") : unplayable ? t("drive.cantPlay") : "";
+  // Subtitles: saved tracks for this file, the chosen one, and the playback time to show the right line.
+  const media = kind === "video" || kind === "audio";
+  const [tracks, setTracks] = useState(null);
+  const [capLang, setCapLang] = useState("off");
+  const [time, setTime] = useState(0);
+  useEffect(() => {
+    if (!media || !captionsSupported()) return;
+    driveCaptions(item.id).then((r) => { setTracks(r.tracks || {}); const k = Object.keys(r.tracks || {}); if (k.length) setCapLang(k.includes(document.documentElement.lang === "he" ? "he" : "en") ? (document.documentElement.lang === "he" ? "he" : "en") : "orig"); }).catch(() => setTracks({}));
+  }, [item.id, media]);
+  const caption = capLang !== "off" ? cueAt(tracks?.[capLang]?.cues, time) : "";
   return (
     <Modal title={item.name} onClose={onClose} wide={kind !== "audio"}
       footer={<><Button variant="ghost" onClick={onClose}>{t("drive.close")}</Button><Button onClick={onDownload}><Download className="h-4 w-4" /> {t("drive.download")}</Button></>}>
@@ -498,16 +559,18 @@ function PreviewDialog({ item, onClose, onDownload }) {
         {msg ? <p className={`p-6 text-center text-sm ${kind === "video" ? "text-white/80" : "text-slate-500"}`}>{msg}</p>
           : !url ? <div className="flex flex-col items-center gap-2 p-6"><Loader2 className={`h-6 w-6 animate-spin ${kind === "video" ? "text-white/60" : "text-slate-400"}`} />{kind !== "image" && <span className={`text-xs ${kind === "video" ? "text-white/60" : "text-slate-500"}`}>{t("drive.loadingMedia")}</span>}</div>
           : kind === "video" ? (
-            <WatermarkedVideo src={url} controls autoPlay playsInline onError={() => setUnplayable(true)} className="max-h-[65vh] w-full bg-black" aria-label={item.name}>
+            <WatermarkedVideo src={url} controls autoPlay playsInline caption={caption} onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)} onError={() => setUnplayable(true)} className="max-h-[65vh] w-full bg-black" aria-label={item.name}>
               {t("drive.cantPlay")}
             </WatermarkedVideo>
           ) : kind === "audio" ? (
             <div className="flex w-full flex-col items-center gap-4 p-6">
               <span className="grid h-16 w-16 place-items-center rounded-2xl bg-sky-50 text-sky-600"><FileAudio className="h-8 w-8" aria-hidden="true" /></span>
-              <audio src={url} controls autoPlay onError={() => setUnplayable(true)} className="w-full" aria-label={item.name} />
+              <audio src={url} controls autoPlay onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)} onError={() => setUnplayable(true)} className="w-full" aria-label={item.name} />
+              {caption && <p dir="auto" className="min-h-6 text-center text-base font-semibold text-slate-800 [unicode-bidi:plaintext]">{caption}</p>}
             </div>
           ) : <img src={url} alt={item.name} className="max-h-[60vh] w-auto object-contain" />}
       </div>
+      {media && url && !msg && captionsSupported() && <CaptionsBar item={item} url={url} tracks={tracks} setTracks={setTracks} lang={capLang} setLang={setCapLang} />}
     </Modal>
   );
 }
