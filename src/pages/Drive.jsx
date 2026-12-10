@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import {
-  ArrowLeft, Camera, Check, Play, LayoutGrid, List, MoreHorizontal, MoreVertical, Square, CheckSquare, ChevronLeft, CloudUpload, Copy, Download, ExternalLink, Eye, FileAudio,
+  ArrowLeft, Camera, Captions, Check, Play, LayoutGrid, List, MoreHorizontal, MoreVertical, Square, CheckSquare, ChevronLeft, CloudUpload, Copy, Download, ExternalLink, Eye, FileAudio,
   Ban, Folder, FolderInput, FolderPlus, HardDrive, Image as ImageIcon, ImageOff, Link2, Loader2, Lock, LockOpen, Monitor, Inbox as InboxIcon, Pencil, RefreshCw, Search, Smartphone, Tablet, Trash2, Users, X,
 } from "lucide-react";
 import { API_URL, BRAND, DEMO_MODE } from "../config.js";
