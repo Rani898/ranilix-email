@@ -1958,6 +1958,24 @@ function BackupCard({ toast }) {
   );
 }
 
+function WeeklyReportCard({ toast }) {
+  const { t } = useI18n();
+  const errorText = useErrorText();
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    setBusy(true);
+    try { const r = await adminApi.weeklyReport(); toast(t("admin.weekly.sent", { n: r.signups?.[0] ?? 0 })); } catch (e) { toast(errorText(e)); }
+    setBusy(false);
+  };
+  return (
+    <Card className="p-5">
+      <h2 className="font-bold text-slate-900">{t("admin.weekly.title")}</h2>
+      <p className="mt-1 text-sm text-slate-500">{t("admin.weekly.text")}</p>
+      <Button className="mt-3" onClick={send} disabled={busy}>{busy && <Loader2 className="h-4 w-4 animate-spin" />}{t("admin.weekly.now")}</Button>
+    </Card>
+  );
+}
+
 function DriveSettingsCard({ s, save, saving }) {
   const { t } = useI18n();
   const [def, setDef] = useState(String(s.driveDefaultMb ?? 100));
@@ -2117,6 +2135,7 @@ function SettingsTab({ toast }) {
       <DiscordCard toast={toast} />
       <DiscordRolesCard toast={toast} />
       <BackupCard toast={toast} />
+      <WeeklyReportCard toast={toast} />
     </div>
   );
 }

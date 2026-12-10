@@ -206,6 +206,7 @@ export const LOG_CHANNELS = {
   support:  { name: "💬│תמיכה",       color: 0x6366f1, topic: "שיחות בחלון העזרה באתר: הודעות חדשות ותשובות." },
   verify:   { name: "✅│אימותים",     color: 0x10b981, topic: "אימותים בדיסקורד (כפתור ו-/verify)." },
   bot:      { name: "🤖│פקודות-בוט",  color: 0x64748b, topic: "מי השתמש באיזו פקודה." },
+  weekly:   { name: "📈│דוח-שבועי",   color: 0x2547ea, topic: "סיכום שבועי של האתר (כל יום ראשון)." },
   errors:   { name: "⚠️│שגיאות-שרת", color: 0xdc2626, topic: "שגיאות בשרת שצריך לבדוק." },
 };
 const LOG_CATEGORY = "📊 לוגים";

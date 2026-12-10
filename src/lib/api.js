@@ -244,6 +244,8 @@ live.receiptsScan = () => request("/api/receipts/scan", { method: "POST", auth: 
 live.receiptsSettings = (summary) => request("/api/receipts/settings", { method: "PUT", body: { summary }, auth: true });
 live.receiptsSendSummary = (month) => request("/api/receipts/summary", { method: "POST", body: { month }, auth: true });
 live.receiptUpdate = (id, patch) => request(`/api/receipts/${encodeURIComponent(id)}`, { method: "PATCH", body: patch, auth: true });
+live.summarize = (id, lang) => request(`/api/messages/${encodeURIComponent(id)}/summary`, { method: "POST", body: { lang }, auth: true });
+demo.summarize = async (id, lang) => { await delay(900); return { count: 1, summary: lang === "he" ? "- זה סיכום לדוגמה (בגרסת ההדגמה).\n- באתר האמיתי ה-AI מסכם את כל השרשור." : "- This is a sample summary (demo).\n- On the live site the AI summarizes the whole thread." }; };
 live.events = (from, to) => request(`/api/events?from=${from}&to=${to}`, { auth: true });
 live.eventCreate = (body) => request("/api/events", { method: "POST", body, auth: true });
 live.eventUpdate = (id, body) => request(`/api/events/${encodeURIComponent(id)}`, { method: "PATCH", body, auth: true });
@@ -582,7 +584,7 @@ const api = DEMO_MODE ? demo : live;
 export const {
   checkUsernameAvailable, signUp, logIn, logOut,
   listMessages, updateMessage, deleteMessage, sendMessage, downloadAttachment,
-  getMe, discordConnect, getAnnouncement, checkLatest, getSkin, saveSkin, aiChat, aiSend, aiClear, receipts, receiptsScan, receiptsSettings, receiptsSendSummary, receiptUpdate, events, eventCreate, eventUpdate, eventDelete, uploadSkinBackground, removeSkinBackground, uploadSkinSticker, removeSkinSticker,
+  getMe, discordConnect, getAnnouncement, checkLatest, getSkin, saveSkin, aiChat, aiSend, aiClear, receipts, receiptsScan, receiptsSettings, receiptsSendSummary, receiptUpdate, summarize, events, eventCreate, eventUpdate, eventDelete, uploadSkinBackground, removeSkinBackground, uploadSkinSticker, removeSkinSticker,
   googleStatus, googleStart, googleDisconnect, gmailList, gmailGet,
   getProfile, updateProfile, setAvatar, removeAvatar, changePassword, deleteAccount, sendReport,
   sessions, revokeSession, revokeOtherSessions, wrapped, invite,

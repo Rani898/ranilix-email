@@ -43,6 +43,7 @@ const live = {
   discordRoles: () => request("/api/admin/discord/roles", { auth: true }),
   backups: () => request("/api/admin/backups", { auth: true }),
   backupNow: () => request("/api/admin/backups", { method: "POST", auth: true }),
+  weeklyReport: () => request("/api/admin/weekly-report", { method: "POST", auth: true }),
   async backupDownload(day) {
     const res = await fetch(`${API_URL}/api/admin/backups/${day}`, { headers: { Authorization: `Bearer ${getSession()?.token || ""}` } });
     if (!res.ok) throw new ApiError("", "generic");
@@ -207,6 +208,7 @@ const demo = {
   async backups() { await delay(200); const d = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10); return { backups: [0, 1, 2].map((n) => ({ day: d(n), createdAt: Date.now() - n * 864e5, rows: 4210 - n * 30, tables: 44, bytes: 812000 - n * 5000 })) }; },
   async backupNow() { await delay(700); return { day: new Date().toISOString().slice(0, 10), rows: 4215, tables: 44, bytes: 813000 }; },
   async backupDownload() { await delay(300); },
+  async weeklyReport() { await delay(500); return { signups: [42, 30] }; },
   async discordRoles() { await delay(200); return { roles: [
     { id: "1", name: "בעלים", color: 0xef4444, admin: true, managed: false, assignable: false },
     { id: "5", name: "Ranilix Bot", color: 0, admin: true, managed: true, assignable: false },

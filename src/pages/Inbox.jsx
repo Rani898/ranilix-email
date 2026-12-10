@@ -24,8 +24,10 @@ import {
   Search,
   Send,
   ShieldCheck,
+  Sparkles,
   Star,
   Trash2,
+  X,
 } from "lucide-react";
 import { BRAND, DEMO_MODE } from "../config.js";
 import LogoMark from "../components/LogoMark.jsx";
@@ -46,8 +48,9 @@ import { enablePush, syncPush, unlinkPush } from "../lib/pwa.js";
 import { applySkin, useSkin } from "../lib/skin.js";
 import { Mochi } from "../components/SkinDecor.jsx";
 import { events as loadEvents } from "../lib/api.js";
-import { AuthError, checkLatest, deleteMessage as apiDelete, getAnnouncement, getAutoReply, getMe, listMessages, logOut, saveAutoReply, sendMessage, updateMessage } from "../lib/api.js";
+import { AuthError, checkLatest, deleteMessage as apiDelete, getAnnouncement, checkFiles, getAutoReply, getMe, listMessages, logOut, saveAutoReply, sendMessage, summarize, updateMessage } from "../lib/api.js";
 
+const UNDO_MS = 7000;
 const TEMP_TO = /(^|[\s,;])tmp-[a-z0-9]{8}@/i;
 
 // New-mail check: every few seconds while the tab is visible, once a minute in the background.
@@ -91,6 +94,44 @@ function withSignature(draft, signature) {
   const sig = (signature || "").trim();
   if (!sig || draft.signed) return draft;
   return { ...draft, signed: true, body: `\n\n-- \n${sig}${draft.body || ""}` };
+}
+
+/* ---------- AI summary of a long message / thread ---------- */
+
+const threadKey = (s) => String(s || "").replace(/^\s*((re|fw|fwd|השב|הועבר|תשובה)\s*(\[\d+\])?\s*:\s*)+/i, "").trim().toLowerCase();
+
+function ThreadSummary({ message, messages }) {
+  const { t, lang } = useI18n();
+  const errorText = useErrorText();
+  const [state, setState] = useState(null); // null | "busy" | { summary } | { error }
+  const key = threadKey(message.subject);
+  const count = key ? messages.filter((m) => m.folder !== "trash" && threadKey(m.subject) === key).length : 1;
+  if (count < 2 && (message.body || "").length < 1200) return null;
+  const run = async () => {
+    setState("busy");
+    try { setState(await summarize(message.id, lang)); } catch (e) { setState({ error: errorText(e) }); }
+  };
+  if (!state || state.error) {
+    return (
+      <div className="mt-5">
+        <button onClick={run} className="inline-flex items-center gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3.5 py-2 text-sm font-semibold text-violet-800 hover:bg-violet-100">
+          <Sparkles className="h-4 w-4" aria-hidden="true" /> {count > 1 ? t("inbox.summarizeThread", { n: count }) : t("inbox.summarize")}
+        </button>
+        {state?.error && <p className="mt-2 text-sm text-rose-600">{state.error}</p>}
+      </div>
+    );
+  }
+  return (
+    <div className="mt-5 rounded-2xl border border-violet-200 bg-violet-50 p-4">
+      <p className="flex items-center gap-2 text-sm font-bold text-violet-900">
+        {state === "busy" ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Sparkles className="h-4 w-4" aria-hidden="true" />}
+        {state === "busy" ? t("inbox.summarizing") : t("inbox.summaryTitle")}
+        {state !== "busy" && <button onClick={() => setState(null)} className="ms-auto rounded-lg p-1 text-violet-700 hover:bg-violet-100" aria-label={t("inbox.summaryClose")}><X className="h-4 w-4" /></button>}
+      </p>
+      {state !== "busy" && <div dir="auto" className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-800 [unicode-bidi:plaintext]">{state.summary}</div>}
+      {state !== "busy" && <p className="mt-2 text-xs text-violet-700/80">{t("inbox.summaryNote")}</p>}
+    </div>
+  );
 }
 
 /* ---------- Page ---------- */
@@ -322,17 +363,49 @@ function Inbox() {
     setOpenId(null);
   };
 
-  const send = async (msg) => {
+  // Undo send: the message waits a few seconds before it really goes out, with a "Undo" bar.
+  const [pending, setPending] = useState(null);
+  const pendingRef = useRef(null);
+  const flushSend = useCallback(async (p) => {
+    clearTimeout(p.timer);
+    if (pendingRef.current === p) { pendingRef.current = null; setPending(null); }
     try {
-      await sendMessage(msg);
+      await sendMessage(p.msg);
+      setToast(t("inbox.sent"));
+      refresh();
     } catch (err) {
       if (err instanceof AuthError) return handleError(err);
-      throw err; // shown inside the compose window
+      setDraft({ ...p.restore, error: errorText(err) });
     }
+  }, [t, refresh, handleError, errorText]);
+  const send = async (msg) => {
+    const err = checkFiles(msg.files || []);
+    if (err) throw err; // shown inside the compose window
+    if (pendingRef.current) flushSend(pendingRef.current);
+    const fwd = new Set(msg.forwardAttachments || []);
+    const restore = { ...draft, signed: true, to: msg.to, subject: msg.subject, body: msg.body, files: msg.files || [],
+      forwardAttachments: (draft?.forwardAttachments || []).filter((a) => fwd.has(a.id)) };
+    const p = { msg, restore };
+    p.timer = setTimeout(() => flushSend(p), UNDO_MS);
+    pendingRef.current = p;
+    setPending(p);
     setDraft(null);
-    setToast(t("inbox.sent"));
-    refresh();
   };
+  const undoSend = () => {
+    const p = pendingRef.current;
+    if (!p) return;
+    clearTimeout(p.timer);
+    pendingRef.current = null;
+    setPending(null);
+    setDraft(p.restore);
+  };
+  // Leaving the page (or switching account) never loses a waiting message: it goes out right away.
+  useEffect(() => {
+    const onLeave = (e) => { if (pendingRef.current) { flushSend(pendingRef.current); e.preventDefault(); e.returnValue = ""; } };
+    window.addEventListener("beforeunload", onLeave);
+    return () => window.removeEventListener("beforeunload", onLeave);
+  }, [flushSend]);
+  useEffect(() => () => { if (pendingRef.current) flushSend(pendingRef.current); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const enableNotifications = async () => {
     if (!notificationsSupported) return;
@@ -621,6 +694,7 @@ function Inbox() {
                   )}
                 </div>
               </div>
+              {open.card?.kind !== "monthly_summary" && <ThreadSummary key={open.id} message={open} messages={messages} />}
               {open.card?.kind === "monthly_summary" ? <SummaryCard data={open.card.data} />
                 : <div dir="auto" className="mt-6 whitespace-pre-wrap break-words leading-relaxed text-slate-800 [unicode-bidi:plaintext]"><LinkifiedText text={open.body} /></div>}
               {open.folder !== "sent" && <InviteCard message={open} onToast={setToast} />}
@@ -657,7 +731,16 @@ function Inbox() {
 
       {draft && <Compose key={JSON.stringify([draft.mode, draft.subject])} from={email} initial={withSignature(draft, profile?.signature)} onClose={() => setDraft(null)} onSend={send} />}
 
-      {toast && (
+      {pending && (
+        <div role="status" className="fixed bottom-6 left-1/2 z-50 flex max-w-[90vw] -translate-x-1/2 items-center gap-3 overflow-hidden rounded-xl bg-ink py-2 ps-5 pe-2 text-sm font-medium text-white shadow-lg">
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+          <span>{t("inbox.sending")}</span>
+          <button onClick={undoSend} className="rounded-lg px-3 py-1.5 font-bold text-sky-300 hover:bg-white/10">{t("inbox.undo")}</button>
+          <button onClick={() => flushSend(pending)} className="rounded-lg px-3 py-1.5 text-white/70 hover:bg-white/10">{t("inbox.sendNow")}</button>
+          <span key={pending.timer} className="absolute bottom-0 start-0 h-0.5 w-full origin-left bg-sky-400 rtl:origin-right" style={{ animation: `undo-bar ${UNDO_MS}ms linear forwards` }} />
+        </div>
+      )}
+      {toast && !pending && (
         <div role="status" className="fixed bottom-6 left-1/2 z-50 max-w-[90vw] -translate-x-1/2 rounded-xl bg-ink px-5 py-3 text-sm font-medium text-white shadow-lg">
           {toast}
         </div>

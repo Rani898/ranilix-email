@@ -313,3 +313,4 @@ body {
 .wr-blob2 { animation: wr-float 9s ease-in-out infinite alternate-reverse; }
 @keyframes wr-float { to { transform: translate(-30px, 40px) scale(1.15); } }
 .wr-slide { user-select: none; -webkit-user-select: none; touch-action: manipulation; transition: background 0.5s ease; }
+@keyframes undo-bar { from { transform: scaleX(1); } to { transform: scaleX(0); } }

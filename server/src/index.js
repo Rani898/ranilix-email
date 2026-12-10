@@ -18,6 +18,8 @@ import { wrappedRoute } from "./wrapped.js";
 import { abuseAdminRoute, forgetVpnMode, isVpnRequest, recordSignup, signupGuard, vpnMode } from "./abuse.js";
 import { passkeyLoginOptions, passkeyLoginVerify, passkeyUserRoute } from "./passkeys.js";
 import { backupAdminRoute, runBackup } from "./backup.js";
+import { summaryRoute } from "./summary.js";
+import { weeklyReport } from "./weekly.js";
 import { inviteInfo, promoFooter, promoFooterOn, recordReferral, setPromoFooter } from "./growth.js";
 import { monthlySummaries, noteReceipt, receiptsRoute } from "./money.js";
 import { calendarRoute } from "./calendar.js";
@@ -1010,6 +1012,7 @@ async function route(req, env, log) {
   if (path.startsWith("/api/events")) return calendarRoute(req, env, path, url, user, { HttpError, json, readJson });
 
   if (path === "/api/wrapped") return wrappedRoute(req, env, path, url, user, { HttpError, json });
+  { const sm = path.match(/^\/api\/messages\/(\d+)\/summary$/); if (sm && req.method === "POST") return summaryRoute(req, env, Number(sm[1]), user, { HttpError, json, readJson, rateLimit }); }
   if (path.startsWith("/api/ai/advisor")) return advisorRoute(req, env, path, user, { HttpError, json, readJson, rateLimit, log, admin: isAdmin(env, user.username) });
   if (path.startsWith("/api/ai/")) return aiRoute(req, env, path, user, { HttpError, json, readJson, rateLimit, log, admin: isAdmin(env, user.username) });
   if (path.startsWith("/api/skin")) return skinRoute(req, env, path, url, user, { HttpError, json, readJson, randomHex, admin: isAdmin(env, user.username) });
@@ -1171,6 +1174,7 @@ async function route(req, env, log) {
     if (banned) return banned;
     const driveAdmin = await driveAdminRoute(req, env, path, url, user, { json, HttpError, log, randomHex, isAdmin });
     if (driveAdmin) return driveAdmin;
+    if (path === "/api/admin/weekly-report" && req.method === "POST") { if (!env.DISCORD_BOT_TOKEN) throw new HttpError(400, "Discord bot isn't set up.", "discord_no_token"); return json(await weeklyReport(env)); }
     const backup = await backupAdminRoute(req, env, path, user, { json, HttpError, log });
     if (backup) return backup;
     const abuse = await abuseAdminRoute(req, env, path, url, user, { json, HttpError, isAdmin, deleteUserCompletely, log });
@@ -1469,5 +1473,6 @@ export default {
     await monthlySummaries(env, { insertMessage, notifyUser });
     await discordTagRefresh(env).catch(() => {});
     await runBackup(env).catch((e) => console.error("backup", e.message));
+    if (new Date(now).getUTCDay() === 0) await weeklyReport(env).catch((e) => console.error("weekly", e.message));
   },
 };

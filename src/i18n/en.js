@@ -868,6 +868,15 @@ export default {
     create: "Create a free email",
   },
   inbox: {
+    sending: "Sending…",
+    undo: "Undo",
+    sendNow: "Send now",
+    summarize: "Summarize with AI",
+    summarizeThread: "Summarize thread ({n} messages)",
+    summarizing: "Summarizing…",
+    summaryTitle: "AI summary",
+    summaryClose: "Close summary",
+    summaryNote: "Made automatically and can be wrong — check important details in the message itself.",
     supportPanel: "Support panel",
     autoReplyOn: "Auto-reply is on: people who write to you get an automatic answer.",
     autoReplyEdit: "Edit",
@@ -960,6 +969,8 @@ export default {
     fillBoth: "Please enter your email and password.",
   },
   errors: {
+    summary_daily: "You've reached today's summary limit. You can continue tomorrow.",
+    summary_failed: "Couldn't summarize right now. Try again in a moment.",
     site_limit: "You have the most site addresses ({max}). Delete one first.",
     site_not_found: "This address wasn't found.",
     drive_cap_kv: "Connect R2 first.",
@@ -1322,6 +1333,12 @@ export default {
     card: { received: "emails received", sent: "emails sent", shield: "shield addresses", caught: "emails caught", drive: "files in Drive", starred: "starred", top: "Top {n}% of Ranilix", cta: "Free email forever → {domain}" },
   },
   admin: {
+    weekly: {
+      title: "Weekly report to Discord",
+      text: "Every Sunday a summary goes to the weekly-report channel: signups, active users, mail, Drive and invites — compared with the week before. You can also send it now.",
+      now: "Send report now",
+      sent: "Report sent to Discord ({n} signups this week)",
+    },
     backup: {
       title: "Backups",
       text: "Every night the account data is backed up: users, profiles, settings, Drive (the file list) and more. 14 nights are kept. Mail itself is protected by Cloudflare's Time Travel.",
