@@ -942,7 +942,7 @@ async function route(req, env, log) {
   }
 
   // Public drive share links (anyone with the link).
-  if (path.startsWith("/api/drive/s/") || path.startsWith("/api/drive/f/") || path.startsWith("/api/drive/cover/")) {
+  if (path.startsWith("/api/drive/s/") || path.startsWith("/api/drive/f/") || path.startsWith("/api/drive/cover/") || path.startsWith("/api/drive/v/")) {
     const res = await driveShareRoute(req, env, path, { HttpError, rateLimit, json, sha256, randomHex, insertMessage, notifyUser });
     if (res) return res;
   }
@@ -1361,7 +1361,8 @@ export default {
     try {
       const res = await route(req, env, log);
       for (const [k, v] of Object.entries({ ...SECURITY_HEADERS, ...cors })) {
-        if (k === "Cache-Control" && res.headers.has("Cache-Control")) continue;
+        if ((k === "Cache-Control" || k === "Referrer-Policy") && res.headers.has(k)) continue;
+        if (k === "X-Frame-Options" && (res.headers.get("Content-Security-Policy") || "").includes("frame-ancestors")) continue;
         res.headers.set(k, v);
       }
       return res;

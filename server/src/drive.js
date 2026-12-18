@@ -1,4 +1,5 @@
 import { captionsRoute } from "./captions.js";
+import { addVideoLink, videoLinkPublic } from "./videoLink.js";
 import { lockRoute, makeGuard } from "./driveLock.js";
 import { referralBonusBytes } from "./growth.js";
 // Drive: personal file storage inside each account.
@@ -133,6 +134,7 @@ const clientItem = (r) => ({
   downloads: r.downloads || 0, viewOnly: !!r.view_only, requests: r.pending || 0,
   cover: r.cover_token ? `/api/drive/cover/${r.cover_token}` : null,
   locked: !!r.locked,
+  vlink: r.vl_token ? { token: r.vl_token, site: r.vl_site || "", page: r.vl_page || "", thumb: !!r.vl_thumb } : null,
 });
 
 async function ownItem(env, userId, id) {
@@ -369,6 +371,7 @@ async function cached(key, ms, load) {
 
 /** Public share link: /api/drive/s/<token> (no login). */
 export async function driveShareRoute(req, env, path, h) {
+  if (path.startsWith("/api/drive/v/")) return videoLinkPublic(req, env, path, h);
   // Short-lived streaming / download link made by the owner (/api/drive/f/<token>).
   const f = path.match(/^\/api\/drive\/f\/([a-f0-9]{40})$/);
   if (f && req.method === "GET") {
@@ -563,10 +566,11 @@ export async function driveRoute(req, env, path, url, user, h) {
   // List a folder
   if (path === "/api/drive" && req.method === "GET") {
     const folder = await folderArg(url.searchParams.get("folder"));
-    const { results } = await env.DB.prepare(`SELECT f.*, lk.folder_id AS locked, COALESCE(s.downloads, 0) AS downloads, COALESCE(o.view_only, 0) AS view_only, c.token AS cover_token,
+    const { results } = await env.DB.prepare(`SELECT f.*, lk.folder_id AS locked, vl.vl_token, vl.vl_site, vl.vl_page, vl.vl_thumb, COALESCE(s.downloads, 0) AS downloads, COALESCE(o.view_only, 0) AS view_only, c.token AS cover_token,
       (SELECT COUNT(*) FROM drive_share_requests q WHERE q.share_id = f.id AND q.status = 'pending') AS pending
       FROM drive_files f LEFT JOIN drive_share_stats s ON s.file_id = f.id LEFT JOIN drive_share_opts o ON o.file_id = f.id LEFT JOIN drive_folder_covers c ON c.folder_id = f.id
       LEFT JOIN drive_folder_locks lk ON lk.folder_id = f.id
+      LEFT JOIN (SELECT file_id, token AS vl_token, site AS vl_site, page_url AS vl_page, thumb AS vl_thumb FROM drive_video_links) vl ON vl.file_id = f.id
       WHERE f.user_id = ? AND f.parent_id IS ? ORDER BY f.is_folder DESC, f.name COLLATE NOCASE LIMIT 1000`)
       .bind(user.id, folder).all();
     return json({ items: results.map(clientItem), path: await breadcrumbs(env, user.id, folder), ...(await usage()) });
@@ -581,6 +585,13 @@ export async function driveRoute(req, env, path, url, user, h) {
     const visible = [];
     for (const r of results) if (!(await hidden(r))) visible.push(r);
     return json({ folders: visible.map((r) => ({ id: String(r.id), name: r.name, parent: r.parent_id ? String(r.parent_id) : null, locked: !!r.locked })) });
+  }
+
+  // Video from another site, kept as a link (plays only the video, takes no space)
+  if (path === "/api/drive/video-link" && req.method === "POST") {
+    const body = await req.clone().json().catch(() => ({}));
+    const parentId = await folderArg(body.parent);
+    return addVideoLink(req, env, user, h, { parentId, freeName, cleanName, clientItem });
   }
 
   // New folder
@@ -925,6 +936,7 @@ export async function driveCleanup(env) {
   await env.DB.prepare("DELETE FROM drive_folder_covers WHERE folder_id NOT IN (SELECT id FROM drive_files)").run();
   await env.DB.prepare("DELETE FROM drive_folder_locks WHERE folder_id NOT IN (SELECT id FROM drive_files)").run();
   await env.DB.prepare("DELETE FROM drive_captions WHERE file_id NOT IN (SELECT id FROM drive_files)").run();
+  await env.DB.prepare("DELETE FROM drive_video_links WHERE file_id NOT IN (SELECT id FROM drive_files)").run();
   await env.DB.prepare("DELETE FROM drive_unlocks WHERE expires_at < ?").bind(Date.now()).run();
   await env.DB.prepare("DELETE FROM drive_share_blocks WHERE share_id NOT IN (SELECT id FROM drive_files)").run();
   await env.DB.prepare("DELETE FROM drive_share_ids WHERE at < ? OR share_id NOT IN (SELECT id FROM drive_files)").bind(Date.now() - 180 * 24 * 3600 * 1000).run();

@@ -604,3 +604,16 @@ CREATE TABLE IF NOT EXISTS drive_captions (
   created_at  INTEGER NOT NULL,
   PRIMARY KEY (file_id, lang)
 );
+
+-- Drive items that are a video on another site (a link, nothing stored). The token opens its player page.
+CREATE TABLE IF NOT EXISTS drive_video_links (
+  file_id    INTEGER PRIMARY KEY,
+  user_id    INTEGER NOT NULL,
+  token      TEXT NOT NULL UNIQUE,
+  page_url   TEXT NOT NULL,
+  site       TEXT NOT NULL DEFAULT '',
+  kind       TEXT NOT NULL,
+  src        TEXT NOT NULL,
+  thumb      TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);

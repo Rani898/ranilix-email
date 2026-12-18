@@ -384,6 +384,8 @@ demo.driveRemoveLock = async (id, password) => { const d = demoDrive(); const it
 demo.driveUnlock = async (id, password) => { const it = demoDrive().items.find((i) => i.id === id); if (it?.lockPw !== password) throw new ApiError("", "drive_lock_wrong"); saveUnlock(id, `demo${id}`.padEnd(40, "0"), Date.now() + 30 * 60000); return { ok: true }; };
 live.driveList = (folder) => request(`/api/drive${folder ? `?folder=${encodeURIComponent(folder)}` : ""}`, { auth: true });
 live.driveFolders = () => request("/api/drive/folders", { auth: true });
+live.driveAddVideoLink = (url, parent) => request("/api/drive/video-link", { method: "POST", body: { url, parent }, auth: true });
+demo.driveAddVideoLink = async () => { await delay(400); throw new ApiError("", "drive_vlink_demo"); };
 live.driveCreateFolder = (name, parent) => request("/api/drive/folder", { method: "POST", body: { name, parent }, auth: true });
 live.driveRename = (id, name) => request(`/api/drive/${id}`, { method: "PATCH", body: { name }, auth: true });
 live.driveSetCover = (id, file) => request(`/api/drive/${id}/cover`, { method: "POST", form: file, headers: { "Content-Type": file.type || "image/png" }, auth: true });
@@ -591,7 +593,7 @@ export const {
   pushKey, pushSubscribe, pushUnsubscribe,
   supportInfo, supportThreads, supportThread, supportStart, supportSend, supportRate,
   getAutoReply, saveAutoReply, tempList, tempCreate, tempExtend, tempDelete,
-  driveList, driveFolders, driveCreateFolder, driveLock, driveUnlock, driveRemoveLock, driveRename, driveMove, driveDelete, driveShare, driveShareReset, driveSaveAttachment, driveSetCover, driveRemoveCover,
+  driveList, driveFolders, driveCreateFolder, driveAddVideoLink, driveLock, driveUnlock, driveRemoveLock, driveRename, driveMove, driveDelete, driveShare, driveShareReset, driveSaveAttachment, driveSetCover, driveRemoveCover,
   driveDownload, driveShareUrl, driveUpload, driveLink, driveLinks, sharedInfo, sharedFileUrl, sharedFetch, sharedList, sharedItemUrl, driveShareVisits, driveShareBlocks, driveShareBlock, driveShareUnblock, sharedRequest, sharedAppeal, driveShareMode, driveShareRequests, driveShareDecide,
 } = api;
 

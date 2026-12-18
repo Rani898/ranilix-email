@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft, Camera, Captions, Check, Play, LayoutGrid, List, MoreHorizontal, MoreVertical, Square, CheckSquare, ChevronLeft, CloudUpload, Copy, Download, ExternalLink, Eye, FileAudio,
-  Ban, Folder, FolderInput, FolderPlus, HardDrive, Image as ImageIcon, ImageOff, Link2, Loader2, Lock, LockOpen, Monitor, Inbox as InboxIcon, Pencil, RefreshCw, Search, Smartphone, Tablet, Trash2, Users, X,
+  Ban, Clapperboard, Folder, FolderInput, MonitorPlay, FolderPlus, HardDrive, Image as ImageIcon, ImageOff, Link2, Loader2, Lock, LockOpen, Monitor, Inbox as InboxIcon, Pencil, RefreshCw, Search, Smartphone, Tablet, Trash2, Users, X,
 } from "lucide-react";
 import { API_URL, BRAND, DEMO_MODE } from "../config.js";
 import Preferences from "../components/Preferences.jsx";
@@ -16,7 +16,7 @@ import { formatBytes } from "../lib/validation.js";
 import { previewKind, typeOf } from "../lib/fileTypes.js";
 import { useVideoThumb } from "../lib/videoThumbs.js";
 import {
-  AuthError, captionsSupported, driveCaptions, driveCreateFolder, driveLock, driveUnlock, driveRemoveLock, forgetUnlock, isUnlocked, driveDelete, driveDownload, driveFolders, driveLink, driveLinks, driveList, driveMove, driveRemoveCover, driveRename, driveSetCover, driveShare, driveShareBlock, driveShareBlocks, driveShareReset, driveShareDecide, driveShareMode, driveShareRequests, driveShareUnblock, driveShareUrl, driveShareVisits, driveUpload,
+  AuthError, captionsSupported, driveAddVideoLink, driveCaptions, driveCreateFolder, driveLock, driveUnlock, driveRemoveLock, forgetUnlock, isUnlocked, driveDelete, driveDownload, driveFolders, driveLink, driveLinks, driveList, driveMove, driveRemoveCover, driveRename, driveSetCover, driveShare, driveShareBlock, driveShareBlocks, driveShareReset, driveShareDecide, driveShareMode, driveShareRequests, driveShareUnblock, driveShareUrl, driveShareVisits, driveUpload,
 } from "../lib/api.js";
 
 /** A folder cover can be a server path (prefix the API host) or, in demo mode, a data URL. */
@@ -82,6 +82,56 @@ function NameDialog({ title, initial = "", action, onSubmit, onClose }) {
           className="mt-1.5 w-full rounded-xl border border-slate-300 bg-surface px-3 py-2.5 text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100" />
       </form>
       {error && <p role="alert" className="mt-3 text-sm text-rose-600">{error}</p>}
+    </Modal>
+  );
+}
+
+/* ---------- Video links: a video from another site, kept as a link ---------- */
+
+const vlinkUrl = (item, part) => `${API_URL}/api/drive/v/${item.vlink.token}/${part}`;
+
+function VideoLinkDialog({ onSubmit, onClose }) {
+  const { t } = useI18n();
+  const errorText = useErrorText();
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const ok = /^(https?:\/\/)?[^\s.]+\.[^\s]{2,}/i.test(url.trim());
+  const run = async (e) => {
+    e?.preventDefault();
+    if (!ok || busy) return;
+    setBusy(true); setError("");
+    try { await onSubmit(url.trim()); } catch (err) { setError(errorText(err)); setBusy(false); }
+  };
+  return (
+    <Modal title={t("drive.vlink.title")} onClose={onClose}
+      footer={<><Button variant="ghost" onClick={onClose}>{t("drive.cancel")}</Button><Button onClick={run} disabled={busy || !ok}>{busy && <Loader2 className="h-4 w-4 animate-spin" />}{busy ? t("drive.vlink.finding") : t("drive.vlink.add")}</Button></>}>
+      <form onSubmit={run}>
+        <p className="text-sm text-slate-600">{t("drive.vlink.text")}</p>
+        <label htmlFor="drive-vlink" className="mt-4 block text-sm font-semibold text-slate-800">{t("drive.vlink.label")}</label>
+        <input id="drive-vlink" autoFocus dir="ltr" type="url" inputMode="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…"
+          className="mt-1.5 w-full rounded-xl border border-slate-300 bg-surface px-3 py-2.5 text-slate-900 focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-100" />
+        <p className="mt-2 text-xs text-slate-500">{t("drive.vlink.hint")}</p>
+      </form>
+      {error && <p role="alert" className="mt-3 text-sm text-rose-600">{error}</p>}
+    </Modal>
+  );
+}
+
+function VideoLinkPlayer({ item, onClose }) {
+  const { t } = useI18n();
+  const tall = /tiktok/i.test(item.vlink.site);
+  return (
+    <Modal title={item.name} onClose={onClose} wide
+      footer={<>
+        <a href={item.vlink.page} target="_blank" rel="noopener noreferrer" className="me-auto inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-100"><ExternalLink className="h-4 w-4" /> {t("drive.vlink.original", { site: item.vlink.site })}</a>
+        <Button variant="ghost" onClick={onClose}>{t("drive.close")}</Button>
+      </>}>
+      <div className={`mx-auto overflow-hidden rounded-xl bg-black ${tall ? "aspect-[9/16] max-h-[70vh]" : "aspect-video w-full"}`}>
+        <iframe src={vlinkUrl(item, "player")} title={item.name} className="h-full w-full border-0"
+          allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowFullScreen
+          sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox" />
+      </div>
     </Modal>
   );
 }
@@ -716,6 +766,7 @@ function Drive({ email }) {
   };
   const open = async (item) => {
     if (item.folder) return openFolder(item.id);
+    if (item.vlink) return setDialog({ kind: "vlink", item });
     if (previewKind(item)) return setDialog({ kind: "preview", item });
     download(item);
   };
@@ -748,7 +799,13 @@ function Drive({ email }) {
     return () => { cancelled = true; };
   }, [view, visible]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const actionsFor = (item) => [
+  const actionsFor = (item) => item.vlink ? [
+    { label: t("drive.play"), icon: Play, onClick: () => open(item) },
+    { label: t("drive.vlink.original", { site: item.vlink.site }), icon: ExternalLink, onClick: () => window.open(item.vlink.page, "_blank", "noopener,noreferrer") },
+    { label: t("drive.rename"), icon: Pencil, onClick: () => setDialog({ kind: "rename", item }) },
+    { label: t("drive.move"), icon: FolderInput, onClick: () => setDialog({ kind: "move", item }) },
+    { label: t("drive.delete"), icon: Trash2, danger: true, onClick: () => setDialog({ kind: "delete", item }) },
+  ] : [
     ...(previewKind(item) ? [{ label: previewKind(item) === "image" ? t("drive.view") : t("drive.play"), icon: previewKind(item) === "image" ? Eye : Play, onClick: () => open(item) }] : []),
     ...(item.folder ? [] : [{ label: t("drive.download"), icon: Download, onClick: () => download(item) }]),
     ...(item.folder ? [
@@ -797,6 +854,7 @@ function Drive({ email }) {
           </div>
           <div className="flex flex-wrap gap-2">
             <Button variant="ghost" onClick={() => setDialog({ kind: "folder" })} disabled={!data}><FolderPlus className="h-4 w-4" /> {t("drive.newFolder")}</Button>
+            <Button variant="ghost" onClick={() => setDialog({ kind: "addVlink" })} disabled={!data}><Clapperboard className="h-4 w-4" /> {t("drive.vlink.button")}</Button>
             <Button onClick={() => fileInput.current?.click()} disabled={!data}><CloudUpload className="h-4 w-4" /> {t("drive.upload")}</Button>
             <input ref={fileInput} type="file" multiple hidden onChange={(e) => { openUpload(e.target.files); e.target.value = ""; }} />
             {/* Phones and tablets only: opens the camera directly. */}
@@ -869,7 +927,7 @@ function Drive({ email }) {
               <ul className={`grid gap-x-4 gap-y-5 p-4 sm:p-5 ${view === "large" ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3" : "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5"}`}>
                 {visible.map((item) => (
                   <Tile key={item.id} item={item} thumb={thumbs[item.id]} large={view === "large"} onOpen={() => open(item)} actions={actionsFor(item)}
-                    meta={`${item.name}\n${item.folder ? t("drive.folder") : formatBytes(item.size)} · ${dateFmt(item.updatedAt)}`}
+                    meta={`${item.name}\n${item.folder ? t("drive.folder") : item.vlink ? item.vlink.site : formatBytes(item.size)} · ${dateFmt(item.updatedAt)}`}
                     selected={selected.has(item.id)} selecting={selected.size > 0} onToggleSelect={() => toggleSelect(item.id)} />
                 ))}
               </ul>
@@ -885,7 +943,7 @@ function Drive({ email }) {
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-start text-sm font-semibold text-slate-900"><bdi>{item.name}</bdi></span>
                         <span className="flex items-center gap-2 text-xs text-slate-500">
-                          {item.folder ? t("drive.folder") : <bdi dir="ltr">{formatBytes(item.size)}</bdi>}
+                          {item.folder ? t("drive.folder") : item.vlink ? <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-1.5 py-0.5 font-semibold text-rose-700"><MonitorPlay className="h-3 w-3" /> {item.vlink.site}</span> : <bdi dir="ltr">{formatBytes(item.size)}</bdi>}
                           <span aria-hidden="true">·</span>{dateFmt(item.updatedAt)}
                           {item.locked && <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700"><Lock className="h-3 w-3" /> {t("drive.lock.chip")}</span>}
                           {item.shared && <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-700"><Link2 className="h-3 w-3" /> {t("drive.sharedChip")}{item.downloads > 0 && <> · {t("drive.downloadsShort", { n: item.downloads })}</>}</span>}
@@ -895,9 +953,10 @@ function Drive({ email }) {
                       </span>
                     </button>
                     <div className="flex shrink-0 items-center gap-0.5 sm:opacity-0 sm:transition sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-                      {previewKind(item) && <IconBtn label={previewKind(item) === "image" ? t("drive.view") : t("drive.play")} icon={previewKind(item) === "image" ? Eye : Play} onClick={() => open(item)} className="max-sm:hidden" />}
-                      {!item.folder && <IconBtn label={t("drive.download")} icon={Download} onClick={() => download(item)} />}
-                      {<IconBtn label={t("drive.share")} icon={Link2} onClick={() => setDialog({ kind: "share", item })} />}
+                      {(previewKind(item) || item.vlink) && <IconBtn label={previewKind(item) === "image" ? t("drive.view") : t("drive.play")} icon={previewKind(item) === "image" ? Eye : Play} onClick={() => open(item)} className="max-sm:hidden" />}
+                      {!item.folder && !item.vlink && <IconBtn label={t("drive.download")} icon={Download} onClick={() => download(item)} />}
+                      {!item.vlink && <IconBtn label={t("drive.share")} icon={Link2} onClick={() => setDialog({ kind: "share", item })} />}
+                      {item.vlink && <IconBtn label={t("drive.vlink.original", { site: item.vlink.site })} icon={ExternalLink} onClick={() => window.open(item.vlink.page, "_blank", "noopener,noreferrer")} />}
                       <IconBtn label={t("drive.rename")} icon={Pencil} onClick={() => setDialog({ kind: "rename", item })} className="max-sm:hidden" />
                       <IconBtn label={t("drive.move")} icon={FolderInput} onClick={() => setDialog({ kind: "move", item })} className="max-sm:hidden" />
                       {item.folder
@@ -992,6 +1051,10 @@ function Drive({ email }) {
       {dialog?.kind === "share" && (
         <ShareDialog item={dialog.item} onClose={() => { close(); load(); }} onChange={() => {}} />
       )}
+      {dialog?.kind === "addVlink" && (
+        <VideoLinkDialog onClose={close} onSubmit={async (url) => { await driveAddVideoLink(url, folder); after(t("drive.vlink.added")); }} />
+      )}
+      {dialog?.kind === "vlink" && <VideoLinkPlayer item={dialog.item} onClose={close} />}
       {dialog?.kind === "preview" && (
         <PreviewDialog item={dialog.item} onClose={close} onDownload={() => download(dialog.item)} />
       )}
@@ -1100,10 +1163,17 @@ function Tile({ item, thumb, large, onOpen, actions, meta, selected, selecting, 
               {playing ? <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" /> : null}{mmss(duration)}
             </span>
           )}
-          {!media && !cover && (
+          {item.vlink && item.vlink.thumb && !broken && <img src={vlinkUrl(item, "thumb")} alt="" loading="lazy" onError={() => setBroken(true)} className={`absolute inset-0 h-full w-full object-cover transition duration-300 ${selected ? "scale-[0.94] rounded-lg" : "group-hover:scale-[1.03]"}`} />}
+          {item.vlink && (
+            <>
+              {item.vlink.thumb && !broken && <span className="pointer-events-none absolute inset-0 grid place-items-center"><span className="grid h-11 w-11 place-items-center rounded-full bg-black/60 text-white backdrop-blur transition group-hover:scale-110"><Play className="ms-0.5 h-5 w-5 fill-current" aria-hidden="true" /></span></span>}
+              <span className="absolute bottom-2 end-2 rounded-md bg-black/70 px-1.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur">{item.vlink.site}</span>
+            </>
+          )}
+          {!media && !cover && !(item.vlink && item.vlink.thumb && !broken) && (
             <span className="absolute inset-0 flex flex-col items-center justify-center gap-2">
               <span className={`grid place-items-center rounded-2xl ${large ? "h-20 w-20" : "h-14 w-14"} ${item.folder ? "text-amber-500" : tone}`}><Icon className={large ? "h-10 w-10" : "h-8 w-8"} aria-hidden="true" /></span>
-              {!item.folder && ext && <span className="rounded bg-surface/80 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-slate-500">{ext}</span>}
+              {!item.folder && !item.vlink && ext && <span className="rounded bg-surface/80 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-slate-500">{ext}</span>}
             </span>
           )}
           {item.shared && <span className="absolute bottom-2 start-2 grid h-6 w-6 place-items-center rounded-full bg-emerald-600/90 text-white" title={t(item.viewOnly ? "drive.viewOnlyChip" : "drive.sharedChip")}>{item.viewOnly ? <Lock className="h-3.5 w-3.5" aria-label={t("drive.viewOnlyChip")} /> : <Link2 className="h-3.5 w-3.5" aria-label={t("drive.sharedChip")} />}</span>}

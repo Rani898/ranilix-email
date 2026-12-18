@@ -1,5 +1,5 @@
 // File types: which icon a file gets and what the site can show or play without downloading.
-import { File, FileArchive, FileAudio, FileSpreadsheet, FileText, FileVideo, Folder, Image as ImageIcon } from "lucide-react";
+import { File, FileArchive, MonitorPlay, FileAudio, FileSpreadsheet, FileText, FileVideo, Folder, Image as ImageIcon } from "lucide-react";
 
 export const IMG = /^image\/(png|jpe?g|gif|webp|avif|bmp)$/i;
 const VIDEO_EXT = { mp4: "video/mp4", m4v: "video/mp4", webm: "video/webm", mov: "video/quicktime", ogv: "video/ogg" };
@@ -19,6 +19,7 @@ export const mediaType = (item) => (item.mime && item.mime !== "application/octe
 
 export function typeOf(item) {
   if (item.folder) return { Icon: Folder, tone: "bg-amber-50 text-amber-600" };
+  if (item.vlink) return { Icon: MonitorPlay, tone: "bg-rose-50 text-rose-600" };
   const m = item.mime || "";
   const ext = (item.name.split(".").pop() || "").toLowerCase();
   if (m.startsWith("image/")) return { Icon: ImageIcon, tone: "bg-pink-50 text-pink-600" };
